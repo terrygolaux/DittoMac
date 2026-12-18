@@ -74,8 +74,11 @@ final class AppModel {
 
     func confirmClear() {
         let alert = NSAlert()
-        alert.messageText = "Effacer tout l’historique ?"
-        alert.informativeText = "Les \(store.history.items.count) éléments enregistrés seront supprimés définitivement."
+        let pinned = store.history.pinnedCount
+        let count = store.history.items.count - pinned
+        alert.messageText = "Effacer l’historique ?"
+        alert.informativeText = "Les \(count) éléments non épinglés seront supprimés définitivement."
+            + (pinned > 0 ? " Les \(pinned) éléments épinglés sont conservés." : "")
         alert.alertStyle = .warning
         alert.addButton(withTitle: "Effacer")
         alert.addButton(withTitle: "Annuler")

@@ -11,6 +11,7 @@ SwiftUI et AppKit, sans dépendance externe, sur le même modèle que WindowGrid
    - Taper pour filtrer : tous les mots doivent apparaître, sans tenir compte de la casse ni des accents.
    - ↑/↓ (ou Page ↑/↓) pour naviguer, **↩** ou double-clic pour coller.
    - **⌘1…⌘9** collent directement l’un des neuf premiers éléments.
+   - **⌘P** épingle ou désépingle l’élément sélectionné (aussi par clic droit).
    - **⌘⌫** supprime l’élément sélectionné, **Échap** ou un clic ailleurs ferment le panneau.
 4. Pour le collage automatique, autoriser Ditto Mac dans Réglages Système > Confidentialité et sécurité >
    Accessibilité (bouton « Autoriser l’accès… » dans les préférences). Sans cette permission,
@@ -29,7 +30,10 @@ l’historique et d’ouvrir les préférences (raccourci, nombre d’éléments
   (gestionnaires de mots de passe, voir nspasteboard.org) ne sont jamais enregistrés.
 - Un contenu identique déjà présent remonte en tête au lieu d’être dupliqué. Les images sont
   reconnues par leur empreinte SHA-256.
-- L’historique est limité à 500 éléments par défaut (de 10 à 5 000). Les textes de plus d’un million de
+- Les éléments épinglés restent en tête, dans l’ordre où ils ont été épinglés : leurs numéros ⌘1…⌘9
+  ne bougent pas quand on copie autre chose. Ils ne comptent pas dans la limite, ne sont jamais
+  évincés et « Effacer l’historique » les conserve.
+- L’historique est limité à 500 éléments non épinglés par défaut (de 10 à 5 000). Les textes de plus d’un million de
   caractères et les images de plus de 25 Mo sont ignorés.
 - Données : `~/Library/Application Support/DittoMac/history.json` et le dossier `Images/`.
 - `HistoryPanelController` ouvre un `NSPanel` non activant : l’app cible garde le focus. Le collage

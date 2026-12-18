@@ -41,7 +41,7 @@ private struct MenuContent: View {
             model.store.isPaused.toggle()
         }
         Button("Effacer l’historique…") { model.confirmClear() }
-            .disabled(model.store.history.items.isEmpty)
+            .disabled(model.store.history.items.count == model.store.history.pinnedCount)
         Divider()
         SettingsLink { Text("Préférences…") }
             .keyboardShortcut(",")

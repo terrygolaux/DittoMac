@@ -4,6 +4,8 @@ struct HistoryView: View {
     let store: ClipboardStore
     @Bindable var state: HistoryPanelState
     let onPaste: (ClipItem) -> Void
+    let onTogglePin: (ClipItem) -> Void
+    let onDelete: (ClipItem) -> Void
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -44,6 +46,15 @@ struct HistoryView: View {
                                     .contentShape(Rectangle())
                                     .onTapGesture(count: 2) { onPaste(item) }
                                     .simultaneousGesture(TapGesture().onEnded { state.selection = index })
+                                    .contextMenu {
+                                        Button("Coller") { onPaste(item) }
+                                        Button(item.isPinned ? "Désépingler" : "Épingler") { onTogglePin(item) }
+                                        Divider()
+                                        Button("Supprimer", role: .destructive) { onDelete(item) }
+                                    }
+                                if item.isPinned, results.indices.contains(index + 1), !results[index + 1].isPinned {
+                                    Divider().padding(.vertical, 4)
+                                }
                             }
                         }
                         .padding(6)
@@ -56,7 +67,7 @@ struct HistoryView: View {
 
             Divider()
             HStack {
-                Text(state.notice ?? "↩ coller · ⌘1–9 · ⌘⌫ supprimer · Échap fermer")
+                Text(state.notice ?? "↩ coller · ⌘1–9 · ⌘P épingler · ⌘⌫ supprimer")
                     .foregroundStyle(state.notice == nil ? Color.secondary : Color.red)
                 Spacer()
                 Text("\(results.count) élément\(results.count > 1 ? "s" : "")")
@@ -99,6 +110,12 @@ private struct ClipRow: View {
                 .foregroundStyle(isSelected ? .white.opacity(0.8) : .secondary)
             }
             Spacer(minLength: 0)
+            if item.isPinned {
+                Image(systemName: "pin.fill")
+                    .font(.caption)
+                    .foregroundStyle(isSelected ? Color.white : Color.orange)
+                    .accessibilityLabel("Épinglé")
+            }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)

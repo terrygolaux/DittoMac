@@ -153,10 +153,14 @@ final class ClipboardStore {
         }
     }
 
+    func togglePin(_ item: ClipItem) {
+        history.setPinned(!item.isPinned, id: item.id)
+        scheduleSave()
+    }
+
+    /// Clears the history but keeps pinned entries.
     func clear() {
-        history.removeAll()
-        try? FileManager.default.removeItem(at: imagesDirectory)
-        thumbnails.removeAllObjects()
+        deleteFiles(of: history.removeUnpinned())
         scheduleSave()
     }
 

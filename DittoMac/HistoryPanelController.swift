@@ -75,7 +75,9 @@ final class HistoryPanelController {
             HistoryView(
                 store: model.store,
                 state: state,
-                onPaste: { [weak self] item in self?.paste(item) }
+                onPaste: { [weak self] item in self?.paste(item) },
+                onTogglePin: { [weak self] item in self?.togglePin(item) },
+                onDelete: { [weak self] item in self?.delete(item) }
             )
             .frame(width: size.width, height: size.height)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
@@ -120,10 +122,9 @@ final class HistoryPanelController {
         case kVK_Return, kVK_ANSI_KeypadEnter:
             if items.indices.contains(state.selection) { paste(items[state.selection]) }
         case kVK_Delete where flags.contains(.command), kVK_ForwardDelete where flags.contains(.command):
-            if items.indices.contains(state.selection) {
-                model.store.delete(items[state.selection])
-                state.selection = min(state.selection, max(0, results.count - 1))
-            }
+            if items.indices.contains(state.selection) { delete(items[state.selection]) }
+        case kVK_ANSI_P where flags.contains(.command):
+            if items.indices.contains(state.selection) { togglePin(items[state.selection]) }
         default:
             // ⌘1…⌘9 paste the matching entry directly, whatever the keyboard layout.
             if flags.contains(.command), let digit = Self.digitKeys[Int(event.keyCode)] {
@@ -142,6 +143,17 @@ final class HistoryPanelController {
         kVK_ANSI_Keypad5: 5, kVK_ANSI_Keypad6: 6, kVK_ANSI_Keypad7: 7, kVK_ANSI_Keypad8: 8,
         kVK_ANSI_Keypad9: 9,
     ]
+
+    /// Pinning moves the entry; the selection follows it.
+    private func togglePin(_ item: ClipItem) {
+        model.store.togglePin(item)
+        if let index = results.firstIndex(where: { $0.id == item.id }) { state.selection = index }
+    }
+
+    private func delete(_ item: ClipItem) {
+        model.store.delete(item)
+        state.selection = min(state.selection, max(0, results.count - 1))
+    }
 
     private func paste(_ item: ClipItem) {
         guard model.store.copy(item) else {

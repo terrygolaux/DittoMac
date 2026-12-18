@@ -63,7 +63,7 @@ struct ClipboardHistoryTests {
         #expect(history.items.map(\.text) == ["a", "b"])
         #expect(history.remove(id: a.id)?.id == a.id)
         #expect(history.items.map(\.text) == ["b"])
-        #expect(history.removeAll().count == 1)
+        #expect(history.removeUnpinned().count == 1)
         #expect(history.items.isEmpty)
     }
 
@@ -90,5 +90,39 @@ struct ClipboardHistoryTests {
         let item = ClipItem.text("bonjour", date: Date(timeIntervalSince1970: 1000), sourceApp: "Safari")
         let decoded = try JSONDecoder().decode(ClipItem.self, from: JSONEncoder().encode(item))
         #expect(decoded == item)
+    }
+
+    @Test func pinnedEntriesComeFirstInPinOrder() {
+        var history = ClipboardHistory()
+        for text in ["a", "b", "c", "d"] { history.add(.text(text)) }
+        let byText = Dictionary(uniqueKeysWithValues: history.items.map { ($0.text ?? "", $0.id) })
+        history.setPinned(true, id: byText["a"]!, date: Date(timeIntervalSince1970: 1))
+        history.setPinned(true, id: byText["c"]!, date: Date(timeIntervalSince1970: 2))
+        #expect(history.ordered.map(\.text) == ["a", "c", "d", "b"])
+        // Copying something new or pasting a pinned entry keeps the pinned slots.
+        history.add(.text("e"))
+        history.promote(id: byText["c"]!)
+        #expect(history.ordered.map(\.text) == ["a", "c", "e", "d", "b"])
+        #expect(history.search("").map(\.text) == history.ordered.map(\.text))
+        history.setPinned(false, id: byText["a"]!)
+        #expect(history.ordered.map(\.text) == ["c", "e", "d", "b", "a"])
+        #expect(history.pinnedCount == 1)
+    }
+
+    @Test func pinnedEntriesSurviveLimitAndClearing() {
+        var history = ClipboardHistory(limit: 10)
+        history.add(.text("épinglé"))
+        history.setPinned(true, id: history.items[0].id)
+        for index in 0..<15 { history.add(.text("\(index)")) }
+        #expect(history.items.count == 11)
+        #expect(history.ordered.first?.text == "épinglé")
+        #expect(history.removeUnpinned().count == 10)
+        #expect(history.items.map(\.text) == ["épinglé"])
+    }
+
+    @Test func archivesWithoutPinDecode() throws {
+        let json = #"{"id":"8C1D2F4E-1111-4222-8333-944455556666","kind":"text","text":"x","fingerprint":"t:x","date":0}"#
+        let item = try JSONDecoder().decode(ClipItem.self, from: Data(json.utf8))
+        #expect(!item.isPinned)
     }
 }

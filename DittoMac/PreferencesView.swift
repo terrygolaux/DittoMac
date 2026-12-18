@@ -48,8 +48,11 @@ struct PreferencesView: View {
                     }
                     Spacer()
                     Button("Effacer l’historique…", role: .destructive) { model.confirmClear() }
-                        .disabled(model.store.history.items.isEmpty)
+                        .disabled(model.store.history.items.count == model.store.history.pinnedCount)
                 }
+                Text("Les éléments épinglés (⌘P dans le panneau) restent en tête, ne comptent pas dans la limite et sont conservés lors de l’effacement.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 Text("Les contenus marqués comme confidentiels (mots de passe des gestionnaires comme 1Password) ne sont jamais enregistrés.")
                     .font(.caption)
                     .foregroundStyle(.secondary)

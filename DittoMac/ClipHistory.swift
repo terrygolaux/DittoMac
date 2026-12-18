@@ -17,6 +17,10 @@ struct ClipItem: Identifiable, Codable, Equatable, Sendable {
     let fingerprint: String
     var date: Date
     var sourceApp: String?
+    /// Set while the entry is pinned; optional so older archives decode unchanged.
+    var pinnedAt: Date?
+
+    var isPinned: Bool { pinnedAt != nil }
 
     init(id: UUID = UUID(), kind: ClipKind, text: String? = nil, filePaths: [String]? = nil,
          imageFile: String? = nil, imageWidth: Int? = nil, imageHeight: Int? = nil,
@@ -96,8 +100,18 @@ struct ClipboardHistory: Equatable, Sendable {
     init(items: [ClipItem] = [], limit: Int = ClipboardHistory.defaultLimit) {
         let limit = min(max(limit, Self.limitRange.lowerBound), Self.limitRange.upperBound)
         self.limit = limit
-        self.items = Array(items.prefix(limit))
+        self.items = items
+        trim()
     }
+
+    /// Display order: pinned entries first, in the order they were pinned, then the rest by recency.
+    /// Pinned entries thus keep their ⌘1…⌘9 slots when others are copied.
+    var ordered: [ClipItem] {
+        let pinned = items.filter(\.isPinned).sorted { ($0.pinnedAt ?? .distantPast) < ($1.pinnedAt ?? .distantPast) }
+        return pinned + items.filter { !$0.isPinned }
+    }
+
+    var pinnedCount: Int { items.count(where: \.isPinned) }
 
     func contains(fingerprint: String) -> Bool {
         items.contains { $0.fingerprint == fingerprint }
@@ -120,6 +134,12 @@ struct ClipboardHistory: Equatable, Sendable {
         return trim()
     }
 
+    mutating func setPinned(_ pinned: Bool, id: UUID, date: Date = Date()) {
+        guard let index = items.firstIndex(where: { $0.id == id }), items[index].isPinned != pinned else { return }
+        // No trim on unpin: an old entry stays until the next copy pushes it out.
+        items[index].pinnedAt = pinned ? date : nil
+    }
+
     /// Moves an entry to the top, as when it is pasted again.
     mutating func promote(id: UUID, date: Date = Date()) {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
@@ -134,10 +154,12 @@ struct ClipboardHistory: Equatable, Sendable {
         return items.remove(at: index)
     }
 
+    /// Removes every entry that is not pinned and returns them.
     @discardableResult
-    mutating func removeAll() -> [ClipItem] {
-        defer { items = [] }
-        return items
+    mutating func removeUnpinned() -> [ClipItem] {
+        let removed = items.filter { !$0.isPinned }
+        items.removeAll { !$0.isPinned }
+        return removed
     }
 
     @discardableResult
@@ -149,8 +171,8 @@ struct ClipboardHistory: Equatable, Sendable {
     /// Every word of the query must appear, ignoring case and accents.
     func search(_ query: String) -> [ClipItem] {
         let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
-        guard !words.isEmpty else { return items }
-        return items.filter { item in
+        guard !words.isEmpty else { return ordered }
+        return ordered.filter { item in
             let haystack = item.searchableText
             return words.allSatisfy {
                 haystack.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil
@@ -158,10 +180,17 @@ struct ClipboardHistory: Equatable, Sendable {
         }
     }
 
+    /// Pinned entries never count toward the limit and are never evicted.
+    @discardableResult
     private mutating func trim() -> [ClipItem] {
-        guard items.count > limit else { return [] }
-        let removed = Array(items[limit...])
-        items.removeLast(items.count - limit)
+        var kept = 0
+        var removed: [ClipItem] = []
+        items.removeAll { item in
+            guard !item.isPinned else { return false }
+            kept += 1
+            if kept > limit { removed.append(item); return true }
+            return false
+        }
         return removed
     }
 }
