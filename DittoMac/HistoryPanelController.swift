@@ -299,7 +299,7 @@ final class HistoryPanelController {
     private func paste(_ items: [ClipItem]) {
         guard let first = items.first else { return }
         Diagnostics.panel.notice("Paste requested: \(items.count) item(s), first \(first.kind.rawValue, privacy: .public)")
-        let content = items.count > 1 ? ClipItem.combined(items) : nil
+        let content = items.count > 1 ? ClipItem.combined(items, separator: model.separatorValue) : nil
         if items.count > 1, content == nil {
             NSSound.beep()
             state.notice = "Les images ne peuvent pas être collées ensemble."

@@ -9,6 +9,10 @@ final class HistoryPanelUITests: XCTestCase {
         continueAfterFailure = false
         app = XCUIApplication()
         app.launchArguments = ["-UITestMode", "-UITestShowPanel", "-ApplePersistenceIgnoreState", "YES"]
+        // Relaunching inside a test leaves the app inactive: set per-test defaults before launch.
+        if name.contains("testConfiguredSeparatorIsUsed") {
+            app.launchArguments += ["-pasteSeparator", "comma"]
+        }
         app.launch()
         XCTAssertTrue(searchField.waitForExistence(timeout: 5), "Le panneau ne s’est pas ouvert")
     }
@@ -125,5 +129,13 @@ final class HistoryPanelUITests: XCTestCase {
         app.typeKey(.tab, modifierFlags: [])
         app.typeKey(.delete, modifierFlags: .command)
         waitForRowCount(3)
+    }
+
+    /// The separator preference is read from the defaults; the argument domain sets it here.
+    func testConfiguredSeparatorIsUsed() {
+        app.typeKey(.tab, modifierFlags: [])
+        app.typeKey(.tab, modifierFlags: [])
+        app.typeKey(.return, modifierFlags: [])
+        waitForFooter("Collé : https://example.com/documentation, Réunion de lundi à 10 h")
     }
 }

@@ -33,6 +33,10 @@ struct PreferencesView: View {
                 }
             }
 
+            Section("Sélection multiple") {
+                SeparatorPreferences(model: model)
+            }
+
             Section("Raccourci") {
                 ShortcutRecorder(model: model)
             }
@@ -69,6 +73,42 @@ struct PreferencesView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { model.refreshPermission() }
         }
+    }
+}
+
+private struct SeparatorPreferences: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        Picker("Séparateur entre les éléments", selection: $model.pasteSeparator) {
+            ForEach(PasteSeparator.allCases) { separator in
+                Text(separator.label).tag(separator)
+            }
+        }
+        if model.pasteSeparator == .custom {
+            TextField("Séparateur personnalisé", text: $model.customSeparator)
+                .font(.body.monospaced())
+            Text("\\n insère un retour à la ligne, \\t une tabulation.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        LabeledContent("Aperçu") {
+            Text(preview)
+                .font(.body.monospaced())
+                .multilineTextAlignment(.trailing)
+                .textSelection(.enabled)
+        }
+        Text("Utilisé quand plusieurs éléments sont collés ensemble (↩ après ⇥). Une sélection composée uniquement de fichiers est collée comme une liste de fichiers.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+    }
+
+    /// Shows the separator's invisible characters.
+    private var preview: String {
+        let separator = model.separatorValue
+            .replacingOccurrences(of: "\t", with: "⇥")
+            .replacingOccurrences(of: "\n", with: "⏎\n")
+        return "un" + separator + "deux" + separator + "trois"
     }
 }
 

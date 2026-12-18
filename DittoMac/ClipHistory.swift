@@ -199,6 +199,62 @@ struct ClipboardHistory: Equatable, Sendable {
     }
 }
 
+/// Text placed between entries when a multi-selection is pasted as text.
+enum PasteSeparator: String, CaseIterable, Identifiable, Sendable {
+    case newline, blankLine, space, comma, tab, none, custom
+
+    static let standard = PasteSeparator.newline
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .newline: "Retour à la ligne"
+        case .blankLine: "Ligne vide"
+        case .space: "Espace"
+        case .comma: "Virgule et espace"
+        case .tab: "Tabulation"
+        case .none: "Aucun"
+        case .custom: "Personnalisé…"
+        }
+    }
+
+    /// `custom` is only used for `.custom`; there `\n` and `\t` stand for a newline and a tab.
+    func value(custom: String) -> String {
+        switch self {
+        case .newline: "\n"
+        case .blankLine: "\n\n"
+        case .space: " "
+        case .comma: ", "
+        case .tab: "\t"
+        case .none: ""
+        case .custom: Self.unescape(custom)
+        }
+    }
+
+    static func unescape(_ text: String) -> String {
+        var result = ""
+        var escaping = false
+        for character in text {
+            if escaping {
+                switch character {
+                case "n": result.append("\n")
+                case "t": result.append("\t")
+                case "\\": result.append("\\")
+                default: result.append("\\"); result.append(character)
+                }
+                escaping = false
+            } else if character == "\\" {
+                escaping = true
+            } else {
+                result.append(character)
+            }
+        }
+        if escaping { result.append("\\") }
+        return result
+    }
+}
+
 /// What a multi-selection puts on the pasteboard.
 enum PasteContent: Equatable, Sendable {
     case text(String)
@@ -207,7 +263,7 @@ enum PasteContent: Equatable, Sendable {
 
 extension ClipItem {
     /// Combines several entries, in the given order, into one paste.
-    /// Only files give a list of files; otherwise texts and file paths are joined, one per line.
+    /// Only files give a list of files; otherwise texts and file paths are joined with `separator`.
     /// Images cannot be merged into text and are left out; nil when nothing remains.
     static func combined(_ items: [ClipItem], separator: String = "\n") -> PasteContent? {
         guard !items.isEmpty else { return nil }
@@ -224,7 +280,8 @@ extension ClipItem {
                 while text.last?.isNewline == true { text.removeLast() }
                 return text
             case .files:
-                return (item.filePaths ?? []).joined(separator: "\n")
+                // Each path is a piece of its own, separated like the other entries.
+                return (item.filePaths ?? []).joined(separator: separator)
             case .image:
                 return nil
             }

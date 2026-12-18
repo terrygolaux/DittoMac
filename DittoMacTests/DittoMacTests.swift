@@ -234,3 +234,27 @@ struct CombinedPasteTests {
         #expect(ClipItem.combined([]) == nil)
     }
 }
+
+struct PasteSeparatorTests {
+    @Test func presetValues() {
+        #expect(PasteSeparator.standard.value(custom: "x") == "\n")
+        #expect(PasteSeparator.blankLine.value(custom: "") == "\n\n")
+        #expect(PasteSeparator.comma.value(custom: "") == ", ")
+        #expect(PasteSeparator.tab.value(custom: "") == "\t")
+        #expect(PasteSeparator.none.value(custom: "x") == "")
+    }
+
+    @Test func customSeparatorUnescapes() {
+        #expect(PasteSeparator.custom.value(custom: " | ") == " | ")
+        #expect(PasteSeparator.custom.value(custom: ";\\n") == ";\n")
+        #expect(PasteSeparator.custom.value(custom: "\\t-\\\\n") == "\t-\\n")
+        #expect(PasteSeparator.custom.value(custom: "a\\") == "a\\")
+        #expect(PasteSeparator.custom.value(custom: "\\x") == "\\x")
+    }
+
+    @Test func separatorAppliesToTextsAndPathsButNotToFileLists() {
+        let items = [ClipItem.text("a"), .files(["/b", "/c"])]
+        #expect(ClipItem.combined(items, separator: ", ") == .text("a, /b, /c"))
+        #expect(ClipItem.combined([.files(["/b"]), .files(["/c"])], separator: ", ") == .files(["/b", "/c"]))
+    }
+}

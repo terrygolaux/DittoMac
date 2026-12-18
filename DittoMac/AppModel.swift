@@ -16,6 +16,16 @@ final class AppModel {
     var autoPaste = UserDefaults.standard.object(forKey: "autoPaste") as? Bool ?? true {
         didSet { UserDefaults.standard.set(autoPaste, forKey: "autoPaste") }
     }
+    var pasteSeparator = UserDefaults.standard.string(forKey: "pasteSeparator")
+        .flatMap(PasteSeparator.init(rawValue:)) ?? .standard {
+        didSet { UserDefaults.standard.set(pasteSeparator.rawValue, forKey: "pasteSeparator") }
+    }
+    /// Used with `.custom`; `\n` and `\t` are written as escapes.
+    var customSeparator = UserDefaults.standard.string(forKey: "customPasteSeparator") ?? " | " {
+        didSet { UserDefaults.standard.set(customSeparator, forKey: "customPasteSeparator") }
+    }
+
+    var separatorValue: String { pasteSeparator.value(custom: customSeparator) }
     @ObservationIgnored private var hotKeys: HotKeyCenter?
     @ObservationIgnored private var panel: HistoryPanelController?
 

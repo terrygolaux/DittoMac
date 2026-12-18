@@ -53,8 +53,9 @@ l’historique et d’ouvrir les préférences (raccourci, nombre d’éléments
   (gestionnaires de mots de passe, voir nspasteboard.org) ne sont jamais enregistrés.
 - Un contenu identique déjà présent remonte en tête au lieu d’être dupliqué. Les images sont
   reconnues par leur empreinte SHA-256.
-- Sélection multiple : les éléments sont collés dans l’ordre de sélection, un par ligne, sans les
-  retours à la ligne finaux de chacun. Si tous sont des fichiers, ils sont collés comme une liste de
+- Sélection multiple : les éléments sont collés dans l’ordre de sélection, séparés par un retour à la
+  ligne par défaut, sans les retours à la ligne finaux de chacun. Le séparateur se règle dans les
+  préférences (ligne vide, espace, virgule, tabulation, aucun ou personnalisé avec `\n` et `\t`). Si tous sont des fichiers, ils sont collés comme une liste de
   fichiers (Finder) ; sinon les fichiers deviennent leurs chemins. Les images ne peuvent pas être
   fusionnées dans du texte et sont ignorées. La sélection survit à une nouvelle recherche, comme dans fzf.
   Le collage combiné ne crée pas d’entrée dans l’historique.
