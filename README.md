@@ -8,7 +8,7 @@ SwiftUI et AppKit, sans dépendance externe, sur le même modèle que WindowGrid
 1. Ouvrir `DittoMac.xcodeproj`, choisir le schéma DittoMac et la destination My Mac, puis lancer.
 2. Copier normalement (⌘C) : chaque texte, image ou sélection de fichiers est ajouté à l’historique.
 3. Appuyer sur **⌃⌥V** (modifiable dans les préférences) pour ouvrir l’historique près du pointeur.
-   - Taper pour filtrer : tous les mots doivent apparaître, sans tenir compte de la casse ni des accents.
+   - Taper pour filtrer, en recherche floue façon fzf (voir ci-dessous).
    - ↑/↓ (ou Page ↑/↓) pour naviguer, **↩** ou double-clic pour coller.
    - **⌘1…⌘9** collent directement l’un des neuf premiers éléments.
    - **⌘P** épingle ou désépingle l’élément sélectionné (aussi par clic droit).
@@ -16,6 +16,26 @@ SwiftUI et AppKit, sans dépendance externe, sur le même modèle que WindowGrid
 4. Pour le collage automatique, autoriser Ditto Mac dans Réglages Système > Confidentialité et sécurité >
    Accessibilité (bouton « Autoriser l’accès… » dans les préférences). Sans cette permission,
    l’élément est seulement remis dans le presse-papiers et on colle avec ⌘V.
+
+### Recherche façon fzf
+
+| Saisie | Effet |
+| --- | --- |
+| `gcm` | floue : les caractères dans l’ordre, pas forcément collés (« **g**it **c**om**m**it ») |
+| `'exact` | sous-chaîne exacte |
+| `^debut` | le texte commence par… |
+| `fin$` | le texte finit par… (le retour à la ligne final est ignoré) |
+| `^tout$` | le texte entier |
+| `!mot` | exclut les éléments contenant `mot` (aussi `!^mot` et `!mot$`) |
+| `a b` | les deux termes doivent correspondre |
+| `a \| b` | l’un ou l’autre |
+
+- Smart case : un terme ne tient compte de la casse que s’il contient une majuscule. Les accents sont toujours ignorés.
+- Les résultats sont classés selon le score de fzf (débuts de mots, caractères consécutifs, peu de trous),
+  puis, à score égal, par épinglage et récence.
+- Les caractères trouvés sont surlignés. Pour un texte de plusieurs lignes, la ligne qui correspond
+  est affichée à la place de la première ; pour des fichiers, le chemin complet.
+- Seuls les 200 000 premiers caractères d’un élément sont parcourus. Le texte normalisé est mis en cache.
 
 Le menu de la barre des menus permet aussi de mettre l’enregistrement en pause, d’effacer
 l’historique et d’ouvrir les préférences (raccourci, nombre d’éléments conservés, lancement à l’ouverture de session).
@@ -52,8 +72,25 @@ xcodebuild -project DittoMac.xcodeproj -scheme DittoMac -configuration Debug -de
 xcodebuild -project DittoMac.xcodeproj -scheme DittoMac -configuration Debug -destination 'platform=macOS' test
 ```
 
-Journal local :
+### Tests d’interface
+
+La cible `DittoMacUITests` (XCUITest) pilote le vrai panneau : ouverture, frappe immédiate dans la
+recherche, recherche floue et syntaxe fzf, flèches, ↩ et Échap. Elle lance l’app Debug avec
+`-UITestMode -UITestShowPanel`. Ce mode, absent des builds Release, utilise un historique temporaire
+pré-rempli, n’enregistre rien du vrai presse-papiers, n’installe pas de raccourci global et n’envoie pas ⌘V :
+« coller » affiche seulement « Collé : … » dans le pied du panneau.
+Lancer les tests ferme l’instance de Ditto Mac en cours (même identifiant d’app) : la relancer ensuite.
+
+```sh
+xcodebuild -project DittoMac.xcodeproj -scheme DittoMac -configuration Debug -destination 'platform=macOS' test -only-testing:DittoMacUITests
+```
+
+Journal local (en Debug, les recherches tapées y apparaissent en clair ; en Release elles sont masquées) :
 
 ```sh
 log show --last 10m --style compact --predicate 'subsystem == "dev.terry.DittoMac"'
+log show --last 10m --style compact --predicate 'subsystem == "dev.terry.DittoMac" AND category == "Panel"'
 ```
+
+La catégorie `Panel` trace l’ouverture du panneau, l’élément qui a le focus, chaque recherche,
+les frappes redirigées vers le champ et les collages.

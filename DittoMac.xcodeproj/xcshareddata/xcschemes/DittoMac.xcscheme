@@ -34,6 +34,20 @@
                ReferencedContainer = "container:DittoMac.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "NO"
+            buildForProfiling = "NO"
+            buildForArchiving = "NO"
+            buildForAnalyzing = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "D1770C0000000000000000A0"
+               BuildableName = "DittoMacUITests.xctest"
+               BlueprintName = "DittoMacUITests"
+               ReferencedContainer = "container:DittoMac.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction
@@ -49,6 +63,16 @@
                BlueprintIdentifier = "DEC532C630C55CB1002AB579"
                BuildableName = "DittoMacTests.xctest"
                BlueprintName = "DittoMacTests"
+               ReferencedContainer = "container:DittoMac.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "D1770C0000000000000000A0"
+               BuildableName = "DittoMacUITests.xctest"
+               BlueprintName = "DittoMacUITests"
                ReferencedContainer = "container:DittoMac.xcodeproj">
             </BuildableReference>
          </TestableReference>

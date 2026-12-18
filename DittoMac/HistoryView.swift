@@ -9,14 +9,16 @@ struct HistoryView: View {
     @FocusState private var searchFocused: Bool
 
     var body: some View {
-        let results = store.history.search(state.query)
+        let results = store.search(state.query)
+        let query = FuzzyQuery(state.query)
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Rechercher dans l’historique", text: $state.query)
+                TextField("Rechercher  ('exact  ^début  fin$  !exclure  a | b)", text: $state.query)
                     .textFieldStyle(.plain)
                     .font(.title3)
                     .focused($searchFocused)
+                    .accessibilityIdentifier("searchField")
                 if store.isPaused {
                     Label("En pause", systemImage: "pause.circle")
                         .font(.caption)
@@ -32,7 +34,7 @@ struct HistoryView: View {
                     systemImage: state.query.isEmpty ? "doc.on.clipboard" : "magnifyingglass",
                     description: Text(state.query.isEmpty
                         ? "Copiez du texte, une image ou des fichiers : ils apparaîtront ici."
-                        : "Aucun élément ne contient « \(state.query) ».")
+                        : "Aucun élément ne correspond à « \(state.query) ».")
                 )
                 .frame(maxHeight: .infinity)
             } else {
@@ -40,9 +42,10 @@ struct HistoryView: View {
                     ScrollView {
                         LazyVStack(spacing: 2) {
                             ForEach(Array(results.enumerated()), id: \.element.id) { index, item in
-                                ClipRow(item: item, index: index, isSelected: index == state.selection,
+                                ClipRow(item: item, index: index, isSelected: index == state.selection, query: query,
                                         thumbnail: item.kind == .image ? store.thumbnail(for: item) : nil)
                                     .id(item.id)
+                                    .accessibilityIdentifier("clipRow")
                                     .contentShape(Rectangle())
                                     .onTapGesture(count: 2) { onPaste(item) }
                                     .simultaneousGesture(TapGesture().onEnded { state.selection = index })
@@ -69,8 +72,10 @@ struct HistoryView: View {
             HStack {
                 Text(state.notice ?? "↩ coller · ⌘1–9 · ⌘P épingler · ⌘⌫ supprimer")
                     .foregroundStyle(state.notice == nil ? Color.secondary : Color.red)
+                    .accessibilityIdentifier("footerNotice")
                 Spacer()
                 Text("\(results.count) élément\(results.count > 1 ? "s" : "")")
+                    .accessibilityIdentifier("resultCount")
                     .foregroundStyle(.secondary)
             }
             .font(.caption)
@@ -85,7 +90,10 @@ private struct ClipRow: View {
     let item: ClipItem
     let index: Int
     let isSelected: Bool
+    let query: FuzzyQuery
     let thumbnail: NSImage?
+
+    private static let maxDisplayedCharacters = 300
 
     var body: some View {
         HStack(spacing: 10) {
@@ -96,7 +104,7 @@ private struct ClipRow: View {
             preview
                 .frame(width: 32, height: 32)
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.title.isEmpty ? " " : item.title)
+                Text(highlightedTitle)
                     .lineLimit(2)
                     .truncationMode(.tail)
                 HStack(spacing: 4) {
@@ -123,6 +131,53 @@ private struct ClipRow: View {
         .background(isSelected ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 8))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    /// The title, or for a search the line that matched, with matched characters highlighted.
+    private var highlightedTitle: AttributedString {
+        let (line, positions) = displayedLine
+        var result = AttributedString()
+        var run = ""
+        var runMatched = false
+        func flush() {
+            guard !run.isEmpty else { return }
+            var part = AttributedString(run)
+            if runMatched {
+                part.font = .body.bold()
+                part.foregroundColor = isSelected ? .yellow : .orange
+            }
+            result += part
+            run = ""
+        }
+        for (offset, character) in line.enumerated() {
+            let matched = positions.contains(offset)
+            if matched != runMatched { flush() }
+            runMatched = matched
+            run.append(character)
+        }
+        flush()
+        return result.characters.isEmpty ? AttributedString(" ") : result
+    }
+
+    private var displayedLine: (String, Set<Int>) {
+        guard !query.isEmpty else { return (item.title, []) }
+        let title = FuzzyMatcher.highlights(of: query, in: item.title)
+        if title.matchesAll || item.kind == .image { return (item.title, title.positions) }
+        // Show the line that matched: a later text line, or the full path of a file.
+        guard let best = FuzzyMatcher.bestLine(in: item.searchableText, query: query),
+              best.positions.count > title.positions.count else { return (item.title, title.positions) }
+        return Self.window(best.line, positions: best.positions)
+    }
+
+    /// Keeps the first match visible in a long line.
+    private static func window(_ line: String, positions: Set<Int>) -> (String, Set<Int>) {
+        guard let first = positions.min(), line.count > maxDisplayedCharacters,
+              first > maxDisplayedCharacters - 100 else {
+            return (String(line.prefix(maxDisplayedCharacters)), positions)
+        }
+        let start = first - 40
+        let text = "…" + line.dropFirst(start).prefix(maxDisplayedCharacters)
+        return (text, Set(positions.map { $0 - start + 1 }.filter { $0 > 0 }))
     }
 
     @ViewBuilder private var preview: some View {

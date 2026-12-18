@@ -1,4 +1,5 @@
 import AppKit
+import OSLog
 import Carbon
 import Observation
 import SwiftUI
@@ -6,7 +7,13 @@ import SwiftUI
 @MainActor
 @Observable
 final class HistoryPanelState {
-    var query = "" { didSet { if query != oldValue { selection = 0 } } }
+    var query = "" {
+        didSet {
+            guard query != oldValue else { return }
+            selection = 0
+            Diagnostics.logQuery(query)
+        }
+    }
     var selection = 0
     var notice: String?
 }
@@ -37,7 +44,7 @@ final class HistoryPanelController {
         if panel != nil { dismiss() } else { show() }
     }
 
-    private var results: [ClipItem] { model.store.history.search(state.query) }
+    private var results: [ClipItem] { model.store.search(state.query) }
 
     func show() {
         guard panel == nil else { return }
@@ -101,6 +108,62 @@ final class HistoryPanelController {
             MainActor.assumeIsolated { self?.dismiss() }
         }
         panel.makeKeyAndOrderFront(nil)
+        Diagnostics.panel.notice("Panel shown, key: \(panel.isKeyWindow), target: \(self.targetApp?.localizedName ?? "none", privacy: .public)")
+        focusSearchField()
+        // SwiftUI may only create the field during the next layout pass.
+        DispatchQueue.main.async { [weak self] in
+            self?.focusSearchField()
+            self?.logFocus("after layout")
+        }
+    }
+
+    // MARK: Search field focus
+
+    private func logFocus(_ moment: String) {
+        let responder = panel?.firstResponder.map { String(describing: type(of: $0)) } ?? "none"
+        Diagnostics.panel.notice("Focus \(moment, privacy: .public): editing search: \(self.isEditingSearch), first responder: \(responder, privacy: .public)")
+    }
+
+    /// True while the search field's editor has the keyboard.
+    private var isEditingSearch: Bool {
+        guard let editor = panel?.firstResponder as? NSTextView else { return false }
+        return editor.isFieldEditor
+    }
+
+    /// SwiftUI's FocusState is unreliable in a nonactivating panel: focus the AppKit field directly.
+    private func focusSearchField(moveCaretToEnd: Bool = false) {
+        guard let panel, !isEditingSearch,
+              let field = Self.firstEditableTextField(in: panel.contentView) else {
+            if panel != nil, !isEditingSearch { Diagnostics.panel.error("Search field not found") }
+            return
+        }
+        panel.makeFirstResponder(field)
+        guard moveCaretToEnd else { return }
+        // Focusing selects the whole text; wait for the binding to reach the field, then go to the end.
+        DispatchQueue.main.async { [weak self] in
+            (self?.panel?.firstResponder as? NSTextView)?.moveToEndOfDocument(nil)
+        }
+    }
+
+    private static func firstEditableTextField(in view: NSView?) -> NSTextField? {
+        guard let view else { return nil }
+        if let field = view as? NSTextField, field.isEditable { return field }
+        for subview in view.subviews {
+            if let field = firstEditableTextField(in: subview) { return field }
+        }
+        return nil
+    }
+
+    /// Typing that reaches the panel outside the field still goes to the search.
+    private func redirectTyping(_ event: NSEvent, flags: NSEvent.ModifierFlags) -> Bool {
+        guard !isEditingSearch, flags.isDisjoint(with: [.command, .control]),
+              let characters = event.characters, !characters.isEmpty,
+              !characters.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 || (0xF700...0xF8FF).contains($0.value) })
+        else { return false }
+        Diagnostics.panel.notice("Typing redirected to the search field")
+        state.query += characters
+        focusSearchField(moveCaretToEnd: true)
+        return true
     }
 
     /// Returns true for the keys the panel handles, so the search field does not receive them.
@@ -123,6 +186,9 @@ final class HistoryPanelController {
             if items.indices.contains(state.selection) { paste(items[state.selection]) }
         case kVK_Delete where flags.contains(.command), kVK_ForwardDelete where flags.contains(.command):
             if items.indices.contains(state.selection) { delete(items[state.selection]) }
+        case kVK_Delete where !isEditingSearch && !flags.contains(.command):
+            if !state.query.isEmpty { state.query.removeLast() }
+            focusSearchField(moveCaretToEnd: true)
         case kVK_ANSI_P where flags.contains(.command):
             if items.indices.contains(state.selection) { togglePin(items[state.selection]) }
         default:
@@ -131,7 +197,7 @@ final class HistoryPanelController {
                 if items.indices.contains(digit - 1) { paste(items[digit - 1]) }
                 return true
             }
-            return false
+            return redirectTyping(event, flags: flags)
         }
         return true
     }
@@ -156,6 +222,12 @@ final class HistoryPanelController {
     }
 
     private func paste(_ item: ClipItem) {
+        Diagnostics.panel.notice("Paste requested: \(item.kind.rawValue, privacy: .public)")
+        // In UI tests, leave the real pasteboard and the frontmost app alone.
+        if UITestConfiguration.current != nil {
+            state.notice = "Collé : \(item.title)"
+            return
+        }
         guard model.store.copy(item) else {
             NSSound.beep()
             state.notice = "Cet élément n’est plus disponible."

@@ -1,11 +1,12 @@
 import AppKit
+import OSLog
 import Carbon
 import Observation
 
 @MainActor
 @Observable
 final class AppModel {
-    let store = ClipboardStore()
+    let store = ClipboardStore(directory: UITestConfiguration.current?.directory)
     private(set) var shortcut = HotKeyShortcut.load()
     private(set) var shortcutStatus = "Raccourci non initialisé"
     private(set) var shortcutRegistrationFailed = false
@@ -19,10 +20,21 @@ final class AppModel {
     @ObservationIgnored private var panel: HistoryPanelController?
 
     func start() {
+        if let testing = UITestConfiguration.current {
+            startForUITests(testing)
+            return
+        }
         store.startMonitoring()
         panel = HistoryPanelController(model: self)
         hotKeys = HotKeyCenter { [weak self] in self?.toggleHistory() }
         reportRegistration(hotKeys?.register(shortcut) ?? OSStatus(eventNotHandledErr))
+    }
+
+    private func startForUITests(_ testing: UITestConfiguration) {
+        store.seed(UITestConfiguration.sampleTexts.map { ClipItem.text($0, sourceApp: "UITest") })
+        panel = HistoryPanelController(model: self)
+        Diagnostics.panel.notice("UI-test mode started")
+        if testing.showPanel { panel?.show() }
     }
 
     func toggleHistory() {

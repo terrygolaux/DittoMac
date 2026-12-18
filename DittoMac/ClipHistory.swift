@@ -80,6 +80,14 @@ struct ClipItem: Identifiable, Codable, Equatable, Sendable {
         return max(0, lines.count - 1)
     }
 
+    /// The searched text, capped for long clips.
+    var searchCorpus: String {
+        let text = searchableText
+        return text.count > FuzzyMatcher.maxSearchedCharacters
+            ? String(text.prefix(FuzzyMatcher.maxSearchedCharacters))
+            : text
+    }
+
     var searchableText: String {
         switch kind {
         case .text: text ?? ""
@@ -168,15 +176,11 @@ struct ClipboardHistory: Equatable, Sendable {
         return trim()
     }
 
-    /// Every word of the query must appear, ignoring case and accents.
+    /// fzf-style search over the display order, best matches first.
+    /// ClipboardStore uses its cached variant; this one folds the text on every call.
     func search(_ query: String) -> [ClipItem] {
-        let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
-        guard !words.isEmpty else { return ordered }
-        return ordered.filter { item in
-            let haystack = item.searchableText
-            return words.allSatisfy {
-                haystack.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil
-            }
+        FuzzyMatcher.rank(ordered, query: FuzzyQuery(query)) { item, caseSensitive in
+            FuzzyMatcher.fold(item.searchCorpus, caseSensitive: caseSensitive)
         }
     }
 

@@ -23,7 +23,9 @@ final class ClipboardStore {
         URL.applicationSupportDirectory.appending(path: "DittoMac", directoryHint: .isDirectory)
     }
 
-    private(set) var history: ClipboardHistory
+    private(set) var history: ClipboardHistory {
+        didSet { revision &+= 1 }
+    }
     var isPaused = UserDefaults.standard.bool(forKey: "isPaused") {
         didSet { UserDefaults.standard.set(isPaused, forKey: "isPaused") }
     }
@@ -35,6 +37,11 @@ final class ClipboardStore {
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private let thumbnails = NSCache<NSString, NSImage>()
+    @ObservationIgnored private var revision = 0
+    /// Folded search text per entry; entries are immutable, so the id is a stable key.
+    @ObservationIgnored private var foldedText: [UUID: [UInt32]] = [:]
+    @ObservationIgnored private var foldedCaseSensitiveText: [UUID: [UInt32]] = [:]
+    @ObservationIgnored private var lastSearch: (query: String, revision: Int, results: [ClipItem])?
 
     init(directory: URL? = nil) {
         self.directory = directory ?? Self.defaultDirectory
@@ -113,6 +120,47 @@ final class ClipboardStore {
             return nil
         }
         return .image(file: name, hash: hash, width: rep.pixelsWide, height: rep.pixelsHigh, sourceApp: source)
+    }
+
+    /// Adds entries without touching the pasteboard, for the UI-test mode.
+    func seed(_ items: [ClipItem]) {
+        for item in items { history.add(item) }
+    }
+
+    // MARK: Search
+
+    /// fzf-style search, memoized per query and history revision so repeated renders and
+    /// keyboard navigation do not search again.
+    func search(_ query: String) -> [ClipItem] {
+        if let lastSearch, lastSearch.query == query, lastSearch.revision == revision {
+            return lastSearch.results
+        }
+        let parsed = FuzzyQuery(query)
+        let results = FuzzyMatcher.rank(history.ordered, query: parsed) { item, caseSensitive in
+            folded(item, caseSensitive: caseSensitive)
+        }
+        if foldedText.count > history.items.count * 2 { pruneFoldedText() }
+        lastSearch = (query, revision, results)
+        return results
+    }
+
+    private func folded(_ item: ClipItem, caseSensitive: Bool) -> [UInt32] {
+        if caseSensitive {
+            if let cached = foldedCaseSensitiveText[item.id] { return cached }
+            let text = FuzzyMatcher.fold(item.searchCorpus, caseSensitive: true)
+            foldedCaseSensitiveText[item.id] = text
+            return text
+        }
+        if let cached = foldedText[item.id] { return cached }
+        let text = FuzzyMatcher.fold(item.searchCorpus, caseSensitive: false)
+        foldedText[item.id] = text
+        return text
+    }
+
+    private func pruneFoldedText() {
+        let ids = Set(history.items.map(\.id))
+        foldedText = foldedText.filter { ids.contains($0.key) }
+        foldedCaseSensitiveText = foldedCaseSensitiveText.filter { ids.contains($0.key) }
     }
 
     // MARK: Actions

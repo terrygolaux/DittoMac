@@ -73,7 +73,8 @@ struct ClipboardHistoryTests {
         history.add(.text("Liste de courses"))
         history.add(.files(["/Users/terry/Documents/Facture.pdf"]))
         #expect(history.search("").count == 3)
-        #expect(history.search("reunion LUNDI").map(\.text) == ["Réunion de lundi à 10 h"])
+        #expect(history.search("reunion LUNDI").isEmpty) // smart case
+        #expect(history.search("reunion lundi").map(\.text) == ["Réunion de lundi à 10 h"])
         #expect(history.search("facture").first?.kind == .files)
         #expect(history.search("lundi courses").isEmpty)
     }
@@ -124,5 +125,87 @@ struct ClipboardHistoryTests {
         let json = #"{"id":"8C1D2F4E-1111-4222-8333-944455556666","kind":"text","text":"x","fingerprint":"t:x","date":0}"#
         let item = try JSONDecoder().decode(ClipItem.self, from: Data(json.utf8))
         #expect(!item.isPinned)
+    }
+}
+
+struct FuzzyMatcherTests {
+    private func search(_ query: String, in texts: [String]) -> [String] {
+        var history = ClipboardHistory()
+        for text in texts.reversed() { history.add(.text(text)) }
+        return history.search(query).compactMap(\.text)
+    }
+
+    @Test func fuzzyMatchesCharactersInOrder() {
+        let texts = ["git commit --amend", "configuration", "tmig"]
+        #expect(search("gcm", in: texts) == ["git commit --amend"])
+        #expect(search("cfg", in: texts) == ["configuration"])
+        #expect(search("mgc", in: texts).isEmpty)
+    }
+
+    @Test func wordStartsAndConsecutiveCharactersRankFirst() {
+        // Without the query, "a_b_c..." would come first: ranking must beat recency.
+        let texts = ["xaxxbxxcxx", "abc", "le xabc", "a bc"]
+        #expect(search("abc", in: texts).first == "abc")
+        #expect(search("abc", in: texts).last == "xaxxbxxcxx")
+        #expect(search("pl", in: ["apple", "pomme lavée"]) == ["pomme lavée", "apple"])
+    }
+
+    @Test func equalScoresKeepHistoryOrder() {
+        #expect(search("note", in: ["note 2", "note 1"]) == ["note 2", "note 1"])
+    }
+
+    @Test func fzfSyntax() {
+        let texts = ["https://example.com", "export PATH=/usr/bin", "foo.swift", "swift foo", "exemple"]
+        #expect(search("'exa", in: texts) == ["https://example.com"])
+        #expect(search("^exp", in: texts) == ["export PATH=/usr/bin"])
+        #expect(search(".swift$", in: texts) == ["foo.swift"])
+        #expect(search("^foo.swift$", in: texts) == ["foo.swift"])
+        #expect(search("swift !foo.", in: texts) == ["swift foo"])
+        #expect(Set(search("^https | ^export", in: texts)) == ["https://example.com", "export PATH=/usr/bin"])
+        #expect(search("!e", in: texts) == ["foo.swift", "swift foo"])
+    }
+
+    @Test func suffixIgnoresTrailingNewline() {
+        #expect(search("fin$", in: ["une fin\n", "fin du début"]) == ["une fin\n"])
+    }
+
+    @Test func smartCaseAndAccents() {
+        let texts = ["Élément Important", "element important"]
+        #expect(search("element", in: texts) == texts)
+        #expect(search("Imp", in: texts) == ["Élément Important"])
+        #expect(search("Élé", in: texts) == ["Élément Important"])
+    }
+
+    @Test func queryParsing() {
+        #expect(FuzzyQuery("").isEmpty)
+        #expect(FuzzyQuery("   ^  ").isEmpty)
+        let query = FuzzyQuery("a | b c")
+        #expect(query.groups.map(\.count) == [2, 1])
+        #expect(FuzzyQuery("!x").groups[0][0].inverse)
+        #expect(FuzzyQuery("$").groups[0][0].mode == .fuzzy)
+    }
+
+    @Test func highlightsReportCharacterOffsets() {
+        let result = FuzzyMatcher.highlights(of: FuzzyQuery("gcm"), in: "git commit --amend")
+        #expect(result.matchesAll)
+        #expect(result.positions == [0, 4, 6])
+        let accented = FuzzyMatcher.highlights(of: FuzzyQuery("ete"), in: "été")
+        #expect(accented.positions == [0, 1, 2])
+    }
+
+    @Test func bestLinePrefersLineMatchingEverything() throws {
+        let text = "Bonjour,\nvoici le mot de passe Wi-Fi\nmerci"
+        let best = try #require(FuzzyMatcher.bestLine(in: text, query: FuzzyQuery("wifi")))
+        #expect(best.line == "voici le mot de passe Wi-Fi")
+        #expect(FuzzyMatcher.bestLine(in: text, query: FuzzyQuery("zzz")) == nil)
+    }
+
+    @Test func largeHistoryStaysFast() {
+        let items = (0..<5000).map { ClipItem.text("élément numéro \($0) avec un peu de texte à parcourir") }
+        let history = ClipboardHistory(items: items, limit: 5000)
+        let start = Date()
+        let results = history.search("nm 4999")
+        #expect(results.first?.text?.contains("4999") == true)
+        #expect(Date().timeIntervalSince(start) < 1)
     }
 }
