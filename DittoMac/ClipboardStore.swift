@@ -194,6 +194,38 @@ final class ClipboardStore {
         return true
     }
 
+    /// Puts a combined multi-selection on the pasteboard; the history is left unchanged.
+    @discardableResult
+    func copy(_ content: PasteContent) -> Bool {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        switch content {
+        case .text(let text):
+            pasteboard.setString(text, forType: .string)
+        case .files(let paths):
+            pasteboard.writeObjects(paths.map { URL(filePath: $0) as NSURL })
+        }
+        // Our own write is not a new capture.
+        lastChangeCount = pasteboard.changeCount
+        return true
+    }
+
+    func delete(_ items: [ClipItem]) {
+        let removed = items.compactMap { history.remove(id: $0.id) }
+        guard !removed.isEmpty else { return }
+        deleteFiles(of: removed)
+        scheduleSave()
+    }
+
+    /// Pins in the given order, so ⌘1…⌘9 follow the order of the selection.
+    func setPinned(_ items: [ClipItem], pinned: Bool) {
+        let now = Date()
+        for (offset, item) in items.enumerated() {
+            history.setPinned(pinned, id: item.id, date: now.addingTimeInterval(Double(offset) / 1000))
+        }
+        scheduleSave()
+    }
+
     func delete(_ item: ClipItem) {
         if let removed = history.remove(id: item.id) {
             deleteFiles(of: [removed])

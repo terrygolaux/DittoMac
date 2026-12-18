@@ -78,4 +78,52 @@ final class HistoryPanelUITests: XCTestCase {
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(searchField.waitForNonExistence(timeout: 2))
     }
+
+    // MARK: Multi-selection
+
+    /// Tab marks and moves on, as in fzf; Return pastes the marks joined, in marking order.
+    func testTabMarksEntriesAndReturnPastesThemTogether() {
+        app.typeKey(.tab, modifierFlags: [])
+        app.typeKey(.tab, modifierFlags: [])
+        waitForFooter("2 sélectionnés · ↩ coller ensemble · Échap désélectionner")
+        app.typeKey(.return, modifierFlags: [])
+        waitForFooter("Collé : https://example.com/documentation ⏎ Réunion de lundi à 10 h")
+    }
+
+    /// Marks survive a new search and keep their order.
+    func testMarksSurviveSearch() {
+        app.typeText("gcm")
+        waitForRowCount(1)
+        app.typeKey(.tab, modifierFlags: [])
+        searchField.typeKey("a", modifierFlags: .command)
+        app.typeText("^export")
+        waitForRowCount(1)
+        app.typeKey(.tab, modifierFlags: [])
+        app.typeKey(.return, modifierFlags: [])
+        waitForFooter("Collé : git commit --amend --no-edit ⏎ export PATH=/usr/local/bin:$PATH")
+    }
+
+    func testShiftArrowExtendsSelection() {
+        app.typeKey(.downArrow, modifierFlags: .shift)
+        app.typeKey(.downArrow, modifierFlags: .shift)
+        waitForFooter("3 sélectionnés · ↩ coller ensemble · Échap désélectionner")
+    }
+
+    /// The first Escape drops the marks, the second one closes the panel.
+    func testEscapeClearsSelectionBeforeClosing() {
+        app.typeKey(.tab, modifierFlags: [])
+        waitForFooter("1 sélectionné · ↩ coller ensemble · Échap désélectionner")
+        app.typeKey(.escape, modifierFlags: [])
+        waitForFooter("↩ coller · ⇥ sélection multiple · ⌘P épingler · ⌘⌫ supprimer")
+        XCTAssertTrue(searchField.exists)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(searchField.waitForNonExistence(timeout: 2))
+    }
+
+    func testCommandDeleteRemovesMarkedEntries() {
+        app.typeKey(.tab, modifierFlags: [])
+        app.typeKey(.tab, modifierFlags: [])
+        app.typeKey(.delete, modifierFlags: .command)
+        waitForRowCount(3)
+    }
 }

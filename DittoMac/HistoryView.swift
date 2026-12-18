@@ -3,6 +3,7 @@ import SwiftUI
 struct HistoryView: View {
     let store: ClipboardStore
     @Bindable var state: HistoryPanelState
+    let onClick: (Int) -> Void
     let onPaste: (ClipItem) -> Void
     let onTogglePin: (ClipItem) -> Void
     let onDelete: (ClipItem) -> Void
@@ -42,18 +43,28 @@ struct HistoryView: View {
                     ScrollView {
                         LazyVStack(spacing: 2) {
                             ForEach(Array(results.enumerated()), id: \.element.id) { index, item in
-                                ClipRow(item: item, index: index, isSelected: index == state.selection, query: query,
+                                let markedCount = state.marked.count
+                                let groupAction = state.isMarked(item.id) && markedCount > 1
+                                ClipRow(item: item, index: index, isSelected: index == state.selection,
+                                        markNumber: state.markNumber(of: item.id), query: query,
                                         thumbnail: item.kind == .image ? store.thumbnail(for: item) : nil)
                                     .id(item.id)
                                     .accessibilityIdentifier("clipRow")
                                     .contentShape(Rectangle())
                                     .onTapGesture(count: 2) { onPaste(item) }
-                                    .simultaneousGesture(TapGesture().onEnded { state.selection = index })
+                                    .simultaneousGesture(TapGesture().onEnded { onClick(index) })
                                     .contextMenu {
-                                        Button("Coller") { onPaste(item) }
-                                        Button(item.isPinned ? "Désépingler" : "Épingler") { onTogglePin(item) }
-                                        Divider()
-                                        Button("Supprimer", role: .destructive) { onDelete(item) }
+                                        if groupAction {
+                                            Button("Coller les \(markedCount) éléments ensemble") { onPaste(item) }
+                                            Button("Épingler ou désépingler les \(markedCount) éléments") { onTogglePin(item) }
+                                            Divider()
+                                            Button("Supprimer les \(markedCount) éléments", role: .destructive) { onDelete(item) }
+                                        } else {
+                                            Button("Coller") { onPaste(item) }
+                                            Button(item.isPinned ? "Désépingler" : "Épingler") { onTogglePin(item) }
+                                            Divider()
+                                            Button("Supprimer", role: .destructive) { onDelete(item) }
+                                        }
                                     }
                                 if item.isPinned, results.indices.contains(index + 1), !results[index + 1].isPinned {
                                     Divider().padding(.vertical, 4)
@@ -70,7 +81,7 @@ struct HistoryView: View {
 
             Divider()
             HStack {
-                Text(state.notice ?? "↩ coller · ⌘1–9 · ⌘P épingler · ⌘⌫ supprimer")
+                Text(state.notice ?? footerHint)
                     .foregroundStyle(state.notice == nil ? Color.secondary : Color.red)
                     .accessibilityIdentifier("footerNotice")
                 Spacer()
@@ -84,12 +95,19 @@ struct HistoryView: View {
         }
         .onAppear { searchFocused = true }
     }
+
+    private var footerHint: String {
+        let count = state.marked.count
+        guard count > 0 else { return "↩ coller · ⇥ sélection multiple · ⌘P épingler · ⌘⌫ supprimer" }
+        return "\(count) sélectionné\(count > 1 ? "s" : "") · ↩ coller ensemble · Échap désélectionner"
+    }
 }
 
 private struct ClipRow: View {
     let item: ClipItem
     let index: Int
     let isSelected: Bool
+    let markNumber: Int?
     let query: FuzzyQuery
     let thumbnail: NSImage?
 
@@ -97,10 +115,22 @@ private struct ClipRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Text(index < 9 ? "\(index + 1)" : "")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(isSelected ? .white.opacity(0.8) : .secondary)
-                .frame(width: 14)
+            Group {
+                if let markNumber {
+                    // Marked: the number is the paste order.
+                    Text("\(markNumber)")
+                        .font(.caption2.bold().monospacedDigit())
+                        .foregroundStyle(isSelected ? Color.accentColor : .white)
+                        .frame(width: 18, height: 18)
+                        .background(isSelected ? Color.white : Color.accentColor, in: Circle())
+                        .accessibilityLabel("Sélectionné, position \(markNumber)")
+                } else {
+                    Text(index < 9 ? "\(index + 1)" : "")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(isSelected ? .white.opacity(0.8) : .secondary)
+                }
+            }
+            .frame(width: 18)
             preview
                 .frame(width: 32, height: 32)
             VStack(alignment: .leading, spacing: 2) {
@@ -128,9 +158,10 @@ private struct ClipRow: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .foregroundStyle(isSelected ? .white : .primary)
-        .background(isSelected ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 8))
+        .background(isSelected ? Color.accentColor : markNumber != nil ? Color.accentColor.opacity(0.15) : .clear,
+                    in: RoundedRectangle(cornerRadius: 8))
         .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityAddTraits(isSelected || markNumber != nil ? .isSelected : [])
     }
 
     /// The title, or for a search the line that matched, with matched characters highlighted.

@@ -209,3 +209,28 @@ struct FuzzyMatcherTests {
         #expect(Date().timeIntervalSince(start) < 1)
     }
 }
+
+struct CombinedPasteTests {
+    @Test func textsJoinOnePerLineWithoutTrailingNewlines() {
+        let items = [ClipItem.text("un\n"), .text("deux"), .text("trois\r\n")]
+        #expect(ClipItem.combined(items) == .text("un\ndeux\ntrois"))
+        #expect(ClipItem.combined(items, separator: ", ") == .text("un, deux, trois"))
+    }
+
+    @Test func multiLineTextKeepsItsInnerLines() {
+        #expect(ClipItem.combined([.text("a\nb"), .text("c")]) == .text("a\nb\nc"))
+    }
+
+    @Test func onlyFilesStayFilesWithoutDuplicates() {
+        let items = [ClipItem.files(["/a", "/b"]), .files(["/b", "/c"])]
+        #expect(ClipItem.combined(items) == .files(["/a", "/b", "/c"]))
+    }
+
+    @Test func mixedContentBecomesTextAndSkipsImages() {
+        let image = ClipItem.image(file: "x.png", hash: "h", width: 1, height: 1)
+        let items = [ClipItem.text("note"), .files(["/tmp/a.txt"]), image]
+        #expect(ClipItem.combined(items) == .text("note\n/tmp/a.txt"))
+        #expect(ClipItem.combined([image, image]) == nil)
+        #expect(ClipItem.combined([]) == nil)
+    }
+}

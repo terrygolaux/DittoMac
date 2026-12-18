@@ -198,3 +198,37 @@ struct ClipboardHistory: Equatable, Sendable {
         return removed
     }
 }
+
+/// What a multi-selection puts on the pasteboard.
+enum PasteContent: Equatable, Sendable {
+    case text(String)
+    case files([String])
+}
+
+extension ClipItem {
+    /// Combines several entries, in the given order, into one paste.
+    /// Only files give a list of files; otherwise texts and file paths are joined, one per line.
+    /// Images cannot be merged into text and are left out; nil when nothing remains.
+    static func combined(_ items: [ClipItem], separator: String = "\n") -> PasteContent? {
+        guard !items.isEmpty else { return nil }
+        if items.allSatisfy({ $0.kind == .files }) {
+            var seen = Set<String>()
+            let paths = items.flatMap { $0.filePaths ?? [] }.filter { seen.insert($0).inserted }
+            return paths.isEmpty ? nil : .files(paths)
+        }
+        let pieces = items.compactMap { item -> String? in
+            switch item.kind {
+            case .text:
+                // A copied line often ends with a newline: avoid blank lines between pieces.
+                var text = item.text ?? ""
+                while text.last?.isNewline == true { text.removeLast() }
+                return text
+            case .files:
+                return (item.filePaths ?? []).joined(separator: "\n")
+            case .image:
+                return nil
+            }
+        }
+        return pieces.isEmpty ? nil : .text(pieces.joined(separator: separator))
+    }
+}
