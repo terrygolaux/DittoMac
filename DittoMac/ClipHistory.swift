@@ -1,0 +1,167 @@
+import Foundation
+
+enum ClipKind: String, Codable, Sendable {
+    case text, image, files
+}
+
+/// One captured clipboard entry. Images live in a separate file named by `imageFile`.
+struct ClipItem: Identifiable, Codable, Equatable, Sendable {
+    let id: UUID
+    let kind: ClipKind
+    let text: String?
+    let filePaths: [String]?
+    let imageFile: String?
+    let imageWidth: Int?
+    let imageHeight: Int?
+    /// Identical content shares a fingerprint, so copying it again moves it to the top.
+    let fingerprint: String
+    var date: Date
+    var sourceApp: String?
+
+    init(id: UUID = UUID(), kind: ClipKind, text: String? = nil, filePaths: [String]? = nil,
+         imageFile: String? = nil, imageWidth: Int? = nil, imageHeight: Int? = nil,
+         fingerprint: String, date: Date = Date(), sourceApp: String? = nil) {
+        self.id = id
+        self.kind = kind
+        self.text = text
+        self.filePaths = filePaths
+        self.imageFile = imageFile
+        self.imageWidth = imageWidth
+        self.imageHeight = imageHeight
+        self.fingerprint = fingerprint
+        self.date = date
+        self.sourceApp = sourceApp
+    }
+
+    static func text(_ text: String, date: Date = Date(), sourceApp: String? = nil) -> ClipItem {
+        ClipItem(kind: .text, text: text, fingerprint: "t:" + text, date: date, sourceApp: sourceApp)
+    }
+
+    static func files(_ paths: [String], date: Date = Date(), sourceApp: String? = nil) -> ClipItem {
+        ClipItem(kind: .files, filePaths: paths, fingerprint: "f:" + paths.joined(separator: "\n"),
+                 date: date, sourceApp: sourceApp)
+    }
+
+    /// `hash` identifies the image bytes; the store computes it.
+    static func image(file: String?, hash: String, width: Int, height: Int,
+                      date: Date = Date(), sourceApp: String? = nil) -> ClipItem {
+        ClipItem(kind: .image, imageFile: file, imageWidth: width, imageHeight: height,
+                 fingerprint: "i:" + hash, date: date, sourceApp: sourceApp)
+    }
+
+    /// Single-line label for the history list.
+    var title: String {
+        switch kind {
+        case .text:
+            let line = (text ?? "")
+                .split(whereSeparator: \.isNewline)
+                .lazy
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .first { !$0.isEmpty } ?? ""
+            return String(line.prefix(300))
+        case .files:
+            let names = (filePaths ?? []).map { ($0 as NSString).lastPathComponent }
+            return names.joined(separator: ", ")
+        case .image:
+            return "Image \(imageWidth ?? 0) × \(imageHeight ?? 0)"
+        }
+    }
+
+    /// Number of extra lines beyond the title, shown as a hint for multi-line text.
+    var extraLineCount: Int {
+        guard kind == .text, let text else { return 0 }
+        let lines = text.split(whereSeparator: \.isNewline).filter {
+            !$0.trimmingCharacters(in: .whitespaces).isEmpty
+        }
+        return max(0, lines.count - 1)
+    }
+
+    var searchableText: String {
+        switch kind {
+        case .text: text ?? ""
+        case .files: (filePaths ?? []).joined(separator: "\n")
+        case .image: "image " + title
+        }
+    }
+}
+
+/// Pure history logic: ordering, de-duplication, size limit and search.
+struct ClipboardHistory: Equatable, Sendable {
+    static let limitRange = 10...5000
+    static let defaultLimit = 500
+
+    private(set) var items: [ClipItem]
+    private(set) var limit: Int
+
+    init(items: [ClipItem] = [], limit: Int = ClipboardHistory.defaultLimit) {
+        let limit = min(max(limit, Self.limitRange.lowerBound), Self.limitRange.upperBound)
+        self.limit = limit
+        self.items = Array(items.prefix(limit))
+    }
+
+    func contains(fingerprint: String) -> Bool {
+        items.contains { $0.fingerprint == fingerprint }
+    }
+
+    /// Inserts `item` at the top. Identical content keeps its existing entry, moved to the top.
+    /// Returns the entries that left the history, so the caller can delete their files.
+    @discardableResult
+    mutating func add(_ item: ClipItem) -> [ClipItem] {
+        if let index = items.firstIndex(where: { $0.fingerprint == item.fingerprint }) {
+            var existing = items.remove(at: index)
+            existing.date = item.date
+            existing.sourceApp = item.sourceApp ?? existing.sourceApp
+            items.insert(existing, at: 0)
+            // A new file written for a duplicate is not referenced by any entry.
+            if let file = item.imageFile, file != existing.imageFile { return [item] }
+            return []
+        }
+        items.insert(item, at: 0)
+        return trim()
+    }
+
+    /// Moves an entry to the top, as when it is pasted again.
+    mutating func promote(id: UUID, date: Date = Date()) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        var item = items.remove(at: index)
+        item.date = date
+        items.insert(item, at: 0)
+    }
+
+    @discardableResult
+    mutating func remove(id: UUID) -> ClipItem? {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return nil }
+        return items.remove(at: index)
+    }
+
+    @discardableResult
+    mutating func removeAll() -> [ClipItem] {
+        defer { items = [] }
+        return items
+    }
+
+    @discardableResult
+    mutating func setLimit(_ newLimit: Int) -> [ClipItem] {
+        limit = min(max(newLimit, Self.limitRange.lowerBound), Self.limitRange.upperBound)
+        return trim()
+    }
+
+    /// Every word of the query must appear, ignoring case and accents.
+    func search(_ query: String) -> [ClipItem] {
+        let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !words.isEmpty else { return items }
+        return items.filter { item in
+            let haystack = item.searchableText
+            return words.allSatisfy {
+                haystack.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+            }
+        }
+    }
+
+    private mutating func trim() -> [ClipItem] {
+        guard items.count > limit else { return [] }
+        let removed = Array(items[limit...])
+        items.removeLast(items.count - limit)
+        return removed
+    }
+}

@@ -1,0 +1,135 @@
+import SwiftUI
+
+struct HistoryView: View {
+    let store: ClipboardStore
+    @Bindable var state: HistoryPanelState
+    let onPaste: (ClipItem) -> Void
+    @FocusState private var searchFocused: Bool
+
+    var body: some View {
+        let results = store.history.search(state.query)
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Rechercher dans l’historique", text: $state.query)
+                    .textFieldStyle(.plain)
+                    .font(.title3)
+                    .focused($searchFocused)
+                if store.isPaused {
+                    Label("En pause", systemImage: "pause.circle")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+            }
+            .padding(12)
+            Divider()
+
+            if results.isEmpty {
+                ContentUnavailableView(
+                    state.query.isEmpty ? "Historique vide" : "Aucun résultat",
+                    systemImage: state.query.isEmpty ? "doc.on.clipboard" : "magnifyingglass",
+                    description: Text(state.query.isEmpty
+                        ? "Copiez du texte, une image ou des fichiers : ils apparaîtront ici."
+                        : "Aucun élément ne contient « \(state.query) ».")
+                )
+                .frame(maxHeight: .infinity)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 2) {
+                            ForEach(Array(results.enumerated()), id: \.element.id) { index, item in
+                                ClipRow(item: item, index: index, isSelected: index == state.selection,
+                                        thumbnail: item.kind == .image ? store.thumbnail(for: item) : nil)
+                                    .id(item.id)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture(count: 2) { onPaste(item) }
+                                    .simultaneousGesture(TapGesture().onEnded { state.selection = index })
+                            }
+                        }
+                        .padding(6)
+                    }
+                    .onChange(of: state.selection) { _, selection in
+                        if results.indices.contains(selection) { proxy.scrollTo(results[selection].id) }
+                    }
+                }
+            }
+
+            Divider()
+            HStack {
+                Text(state.notice ?? "↩ coller · ⌘1–9 · ⌘⌫ supprimer · Échap fermer")
+                    .foregroundStyle(state.notice == nil ? Color.secondary : Color.red)
+                Spacer()
+                Text("\(results.count) élément\(results.count > 1 ? "s" : "")")
+                    .foregroundStyle(.secondary)
+            }
+            .font(.caption)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+        }
+        .onAppear { searchFocused = true }
+    }
+}
+
+private struct ClipRow: View {
+    let item: ClipItem
+    let index: Int
+    let isSelected: Bool
+    let thumbnail: NSImage?
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(index < 9 ? "\(index + 1)" : "")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(isSelected ? .white.opacity(0.8) : .secondary)
+                .frame(width: 14)
+            preview
+                .frame(width: 32, height: 32)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title.isEmpty ? " " : item.title)
+                    .lineLimit(2)
+                    .truncationMode(.tail)
+                HStack(spacing: 4) {
+                    if item.extraLineCount > 0 {
+                        Text("+\(item.extraLineCount) ligne\(item.extraLineCount > 1 ? "s" : "")")
+                    }
+                    if let source = item.sourceApp { Text(source) }
+                    Text(item.date, format: .relative(presentation: .named))
+                }
+                .font(.caption)
+                .foregroundStyle(isSelected ? .white.opacity(0.8) : .secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .foregroundStyle(isSelected ? .white : .primary)
+        .background(isSelected ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 8))
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    @ViewBuilder private var preview: some View {
+        switch item.kind {
+        case .image:
+            if let thumbnail {
+                Image(nsImage: thumbnail)
+                    .resizable()
+                    .scaledToFill()
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
+            } else {
+                Image(systemName: "photo")
+            }
+        case .files:
+            if let path = item.filePaths?.first {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: path))
+                    .resizable()
+                    .scaledToFit()
+            } else {
+                Image(systemName: "doc")
+            }
+        case .text:
+            Image(systemName: "text.alignleft")
+                .foregroundStyle(isSelected ? .white : .secondary)
+        }
+    }
+}

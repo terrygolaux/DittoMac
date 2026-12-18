@@ -1,0 +1,88 @@
+import AppKit
+import Carbon
+import Observation
+
+@MainActor
+@Observable
+final class AppModel {
+    let store = ClipboardStore()
+    private(set) var shortcut = HotKeyShortcut.load()
+    private(set) var shortcutStatus = "Raccourci non initialisé"
+    private(set) var shortcutRegistrationFailed = false
+    private(set) var hasPermission = PasteService.isTrusted
+    private(set) var permissionNotice: String?
+    var isRecordingShortcut = false
+    var autoPaste = UserDefaults.standard.object(forKey: "autoPaste") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(autoPaste, forKey: "autoPaste") }
+    }
+    @ObservationIgnored private var hotKeys: HotKeyCenter?
+    @ObservationIgnored private var panel: HistoryPanelController?
+
+    func start() {
+        store.startMonitoring()
+        panel = HistoryPanelController(model: self)
+        hotKeys = HotKeyCenter { [weak self] in self?.toggleHistory() }
+        reportRegistration(hotKeys?.register(shortcut) ?? OSStatus(eventNotHandledErr))
+    }
+
+    func toggleHistory() {
+        guard !isRecordingShortcut else { return }
+        panel?.toggle()
+    }
+
+    func showHistory() {
+        // Opened from the menu: wait for the menu to close so the panel can become key.
+        Task {
+            try? await Task.sleep(for: .milliseconds(150))
+            panel?.show()
+        }
+    }
+
+    func updateShortcut(_ newShortcut: HotKeyShortcut) {
+        let status = hotKeys?.register(newShortcut) ?? OSStatus(eventNotHandledErr)
+        if status == noErr {
+            shortcut = newShortcut
+            newShortcut.save()
+        }
+        reportRegistration(status)
+    }
+
+    private func reportRegistration(_ status: OSStatus) {
+        shortcutRegistrationFailed = status != noErr
+        shortcutStatus = switch status {
+        case noErr: "Raccourci actif : \(shortcut.label)"
+        case OSStatus(eventHotKeyExistsErr): "Combinaison déjà utilisée par une autre app. Raccourci conservé : \(shortcut.label)"
+        default: "Enregistrement du raccourci impossible (code \(status))."
+        }
+    }
+
+    func refreshPermission() {
+        hasPermission = PasteService.isTrusted
+        if hasPermission { permissionNotice = nil }
+    }
+
+    func requestPermission() {
+        PasteService.requestPermission()
+        refreshPermission()
+    }
+
+    func reportMissingPermission() {
+        refreshPermission()
+        permissionNotice = "Élément copié. Autorisez l’accès Accessibilité pour le coller automatiquement."
+        NSSound.beep()
+    }
+
+    func confirmClear() {
+        let alert = NSAlert()
+        alert.messageText = "Effacer tout l’historique ?"
+        alert.informativeText = "Les \(store.history.items.count) éléments enregistrés seront supprimés définitivement."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Effacer")
+        alert.addButton(withTitle: "Annuler")
+        alert.buttons.first?.hasDestructiveAction = true
+        NSApplication.shared.activate()
+        if alert.runModal() == .alertFirstButtonReturn {
+            store.clear()
+        }
+    }
+}
