@@ -211,7 +211,9 @@ final class ClipboardStore {
             return lastSearch.results
         }
         let parsed = FuzzyQuery(query)
-        let results = FuzzyMatcher.rank(history.ordered, query: parsed) { item, field, caseSensitive in
+        let now = Date()
+        let results = FuzzyMatcher.rank(history.ordered, query: parsed,
+                                         tieBreak: { $0.searchBoost(at: now) }) { item, field, caseSensitive in
             field == .app
                 ? foldedAppName(item.sourceSearchText, caseSensitive: caseSensitive)
                 : folded(item, caseSensitive: caseSensitive)
@@ -280,11 +282,12 @@ final class ClipboardStore {
         // Our own write is not a new capture.
         lastChangeCount = pasteboard.changeCount
         history.promote(id: item.id)
+        history.recordPaste(ids: [item.id])
         scheduleSave()
         return true
     }
 
-    /// Puts a combined multi-selection on the pasteboard; the history is left unchanged.
+    /// Puts a combined multi-selection on the pasteboard; the history keeps its order.
     /// When `items` hold formatted texts and `plainText` is off, the formatting is combined too.
     @discardableResult
     func copy(_ content: PasteContent, of items: [ClipItem] = [], separator: String = "\n",
@@ -302,6 +305,11 @@ final class ClipboardStore {
         }
         // Our own write is not a new capture.
         lastChangeCount = pasteboard.changeCount
+        // The order stays, but each pasted entry counts for the search ranking.
+        if !items.isEmpty {
+            history.recordPaste(ids: items.map(\.id))
+            scheduleSave()
+        }
         return true
     }
 

@@ -132,17 +132,21 @@ enum FuzzyMatcher {
         return total
     }
 
-    /// Matching entries by descending score; equal scores keep their original order.
-    static func rank<Item>(_ items: [Item], query: FuzzyQuery,
+    /// Matching entries by descending score; equal scores go by descending `tieBreak`, then keep their original order.
+    static func rank<Item>(_ items: [Item], query: FuzzyQuery, tieBreak: (Item) -> Double = { _ in 0 },
                            text: (Item, _ field: FuzzyQuery.Field, _ caseSensitive: Bool) -> [UInt32]) -> [Item] {
         guard !query.isEmpty else { return items }
-        var scored: [(index: Int, score: Int)] = []
+        var scored: [(index: Int, score: Int, tie: Double)] = []
         for (index, item) in items.enumerated() {
             if let score = score(query, text: { text(item, $0, $1) }) {
-                scored.append((index, score))
+                scored.append((index, score, tieBreak(item)))
             }
         }
-        scored.sort { $0.score != $1.score ? $0.score > $1.score : $0.index < $1.index }
+        scored.sort {
+            if $0.score != $1.score { return $0.score > $1.score }
+            if $0.tie != $1.tie { return $0.tie > $1.tie }
+            return $0.index < $1.index
+        }
         return scored.map { items[$0.index] }
     }
 

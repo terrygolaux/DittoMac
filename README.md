@@ -47,7 +47,10 @@ SwiftUI et AppKit, sans dépendance externe, sur le même modèle que WindowGrid
 
 - Smart case : un terme ne tient compte de la casse que s’il contient une majuscule. Les accents sont toujours ignorés.
 - Les résultats sont classés selon le score de fzf (débuts de mots, caractères consécutifs, peu de trous),
-  puis, à score égal, par épinglage et récence.
+  puis, à score égal, par fréquence d’usage : les éléments collés souvent et récemment d’abord
+  (chaque collage compte pour 1, ce total diminue de moitié chaque semaine, et un usage tombé
+  sous un quart ne compte plus), enfin par épinglage et récence. Sans recherche, la liste reste
+  dans l’ordre des copies.
 - Un terme `@app` filtre sans changer le classement : `@safari doc` classe les éléments venus de Safari
   selon `doc`. Pour chercher un `@` dans le texte, le mettre entre guillemets simples : `'@terry`.
   Sans nom d’app connu (ancien élément), c’est l’identifiant de bundle qui est comparé.

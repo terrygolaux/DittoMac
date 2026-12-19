@@ -194,6 +194,41 @@ struct FuzzyMatcherTests {
         #expect(search("note", in: ["note 2", "note 1"]) == ["note 2", "note 1"])
     }
 
+    @Test func pastedEntriesWinTiesOnly() {
+        var history = ClipboardHistory()
+        let now = Date()
+        for text in ["note 1", "note 2", "note 3", "xaxxbxxcxx", "abc"] { history.add(.text(text, date: now)) }
+        let id = { (text: String) in history.items.first { $0.text == text }!.id }
+        // note 1 pasted three times, note 2 once: both rise above the more recent note 3.
+        for _ in 0..<3 { history.recordPaste(ids: [id("note 1")], date: now) }
+        history.recordPaste(ids: [id("note 2")], date: now)
+        #expect(history.search("note", now: now).compactMap(\.text) == ["note 1", "note 2", "note 3"])
+        // A better match still comes first, however often the other was pasted.
+        for _ in 0..<20 { history.recordPaste(ids: [id("xaxxbxxcxx")], date: now) }
+        #expect(history.search("abc", now: now).compactMap(\.text) == ["abc", "xaxxbxxcxx"])
+        // Without a query the list stays in recency order.
+        #expect(history.search("", now: now).compactMap(\.text) == ["abc", "xaxxbxxcxx", "note 3", "note 2", "note 1"])
+    }
+
+    @Test func pasteUsageFadesWithTime() {
+        var history = ClipboardHistory()
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        history.add(.text("old habit", date: start))
+        history.add(.text("recent", date: start))
+        let old = history.items[1].id
+        for _ in 0..<4 { history.recordPaste(ids: [old], date: start) }
+        let item = history.items[1]
+        #expect(item.frecency(at: start) == 4)
+        #expect(abs(item.frecency(at: start + ClipItem.usageHalfLife) - 2) < 1e-9)
+        // Four pastes two months ago no longer beat the recency order.
+        let later = start + 60 * 24 * 3600
+        #expect(item.searchBoost(at: later) == 0)
+        #expect(history.search("e", now: later).first?.text == "recent")
+        // A new paste adds to what is left.
+        history.recordPaste(ids: [old], date: start + ClipItem.usageHalfLife)
+        #expect(abs(history.items[1].frecency(at: start + ClipItem.usageHalfLife) - 3) < 1e-9)
+    }
+
     @Test func fzfSyntax() {
         let texts = ["https://example.com", "export PATH=/usr/bin", "foo.swift", "swift foo", "exemple"]
         #expect(search("'exa", in: texts) == ["https://example.com"])
@@ -405,6 +440,10 @@ struct HistoryDatabaseTests {
         #expect(try database.sync(history.items) == 1)
 
         history.remove(id: history.items[42].id)
+        #expect(try database.sync(history.items) == 1)
+
+        // A paste from a multi-selection keeps the order but is saved for the ranking.
+        history.recordPaste(ids: [history.items[100].id])
         #expect(try database.sync(history.items) == 1)
 
         #expect(try HistoryDatabase(url: url).load() == history.items)

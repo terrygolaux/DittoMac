@@ -26,6 +26,16 @@ struct ClipItem: Identifiable, Codable, Equatable, Sendable {
     var sourceBundleID: String?
     /// Set while the entry is pinned; optional so older archives decode unchanged.
     var pinnedAt: Date?
+    /// How often and how recently the entry was pasted from the history: each paste adds 1 and the
+    /// sum halves every `usageHalfLife`. Optional so older archives decode unchanged.
+    var usage: Double?
+    /// When `usage` was last brought up to date.
+    var usedAt: Date?
+
+    /// A week: an entry pasted every day keeps its rank, one pasted once a month ago has lost it.
+    static let usageHalfLife: TimeInterval = 7 * 24 * 3600
+    /// Below this, past use no longer counts: about one paste more than two weeks ago.
+    static let minimumSearchBoost = 0.25
 
     var isPinned: Bool { pinnedAt != nil }
     var hasRichText: Bool { kind == .text && richFile != nil }
@@ -65,6 +75,23 @@ struct ClipItem: Identifiable, Codable, Equatable, Sendable {
                       date: Date = Date(), sourceApp: String? = nil, sourceBundleID: String? = nil) -> ClipItem {
         ClipItem(kind: .image, imageFile: file, imageWidth: width, imageHeight: height,
                  fingerprint: "i:" + hash, date: date, sourceApp: sourceApp, sourceBundleID: sourceBundleID)
+    }
+
+    /// `usage` as of `date`, decayed since it was last updated.
+    func frecency(at date: Date) -> Double {
+        guard let usage, let usedAt else { return 0 }
+        return usage * exp2(-max(0, date.timeIntervalSince(usedAt)) / Self.usageHalfLife)
+    }
+
+    /// What breaks ties between equal search scores: entries pasted often and lately come first.
+    func searchBoost(at date: Date) -> Double {
+        let value = frecency(at: date)
+        return value < Self.minimumSearchBoost ? 0 : value
+    }
+
+    mutating func recordPaste(at date: Date) {
+        usage = frecency(at: date) + 1
+        usedAt = date
     }
 
     /// Single-line label for the history list.
@@ -187,6 +214,14 @@ struct ClipboardHistory: Equatable, Sendable {
         items.insert(item, at: 0)
     }
 
+    /// Counts a paste of these entries from the history, for the search ranking; the order is unchanged.
+    mutating func recordPaste(ids: [UUID], date: Date = Date()) {
+        for id in Set(ids) {
+            guard let index = items.firstIndex(where: { $0.id == id }) else { continue }
+            items[index].recordPaste(at: date)
+        }
+    }
+
     @discardableResult
     mutating func remove(id: UUID) -> ClipItem? {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return nil }
@@ -207,10 +242,11 @@ struct ClipboardHistory: Equatable, Sendable {
         return trim()
     }
 
-    /// fzf-style search over the display order, best matches first.
+    /// fzf-style search over the display order, best matches first; among equal matches,
+    /// the entries pasted often and lately, then the display order.
     /// ClipboardStore uses its cached variant; this one folds the text on every call.
-    func search(_ query: String) -> [ClipItem] {
-        FuzzyMatcher.rank(ordered, query: FuzzyQuery(query)) { item, field, caseSensitive in
+    func search(_ query: String, now: Date = Date()) -> [ClipItem] {
+        FuzzyMatcher.rank(ordered, query: FuzzyQuery(query), tieBreak: { $0.searchBoost(at: now) }) { item, field, caseSensitive in
             FuzzyMatcher.fold(field == .app ? item.sourceSearchText : item.searchCorpus, caseSensitive: caseSensitive)
         }
     }
