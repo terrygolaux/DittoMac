@@ -41,10 +41,15 @@ final class ClipboardStore {
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private let thumbnails = NSCache<NSString, NSImage>()
+    /// App icons by bundle identifier; apps that are no longer installed are remembered as missing.
+    @ObservationIgnored private var appIcons: [String: NSImage] = [:]
+    @ObservationIgnored private var missingApps: Set<String> = []
     @ObservationIgnored private var revision = 0
     /// Folded search text per entry; entries are immutable, so the id is a stable key.
     @ObservationIgnored private var foldedText: [UUID: [UInt32]] = [:]
     @ObservationIgnored private var foldedCaseSensitiveText: [UUID: [UInt32]] = [:]
+    /// Folded app names for `@app` terms; few distinct apps, so never pruned.
+    @ObservationIgnored private var foldedAppNames: [String: [UInt32]] = [:]
     @ObservationIgnored private var lastSearch: (query: String, revision: Int, results: [ClipItem])?
 
     init(directory: URL? = nil) {
@@ -96,31 +101,33 @@ final class ClipboardStore {
             return nil
         }
         let source = frontmost?.localizedName
+        let bundleID = frontmost?.bundleIdentifier
 
         if let urls = pasteboard.readObjects(forClasses: [NSURL.self],
                                              options: [.urlReadingFileURLsOnly: true]) as? [URL],
            !urls.isEmpty {
-            return .files(urls.map(\.path), sourceApp: source)
+            return .files(urls.map(\.path), sourceApp: source, sourceBundleID: bundleID)
         }
         if let string = pasteboard.string(forType: .string),
            !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             guard string.count <= Self.maxTextLength else { return nil }
-            return .text(string, sourceApp: source)
+            return .text(string, sourceApp: source, sourceBundleID: bundleID)
         }
         if let data = pasteboard.data(forType: .png) ?? pasteboard.data(forType: .tiff) {
-            return captureImage(data, source: source)
+            return captureImage(data, source: source, bundleID: bundleID)
         }
         return nil
     }
 
-    private func captureImage(_ data: Data, source: String?) -> ClipItem? {
+    private func captureImage(_ data: Data, source: String?, bundleID: String?) -> ClipItem? {
         guard data.count <= Self.maxImageBytes,
               let rep = NSBitmapImageRep(data: data),
               let png = rep.representation(using: .png, properties: [:]) else { return nil }
         let hash = SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()
         // A known image only moves to the top: no need to write it again.
         if history.contains(fingerprint: "i:" + hash) {
-            return .image(file: nil, hash: hash, width: rep.pixelsWide, height: rep.pixelsHigh, sourceApp: source)
+            return .image(file: nil, hash: hash, width: rep.pixelsWide, height: rep.pixelsHigh,
+                          sourceApp: source, sourceBundleID: bundleID)
         }
         let name = UUID().uuidString + ".png"
         do {
@@ -130,7 +137,8 @@ final class ClipboardStore {
             Self.logger.error("Image write failed: \(error.localizedDescription, privacy: .public)")
             return nil
         }
-        return .image(file: name, hash: hash, width: rep.pixelsWide, height: rep.pixelsHigh, sourceApp: source)
+        return .image(file: name, hash: hash, width: rep.pixelsWide, height: rep.pixelsHigh,
+                      sourceApp: source, sourceBundleID: bundleID)
     }
 
     /// Adds entries without touching the pasteboard, for the UI-test mode.
@@ -147,8 +155,10 @@ final class ClipboardStore {
             return lastSearch.results
         }
         let parsed = FuzzyQuery(query)
-        let results = FuzzyMatcher.rank(history.ordered, query: parsed) { item, caseSensitive in
-            folded(item, caseSensitive: caseSensitive)
+        let results = FuzzyMatcher.rank(history.ordered, query: parsed) { item, field, caseSensitive in
+            field == .app
+                ? foldedAppName(item.sourceSearchText, caseSensitive: caseSensitive)
+                : folded(item, caseSensitive: caseSensitive)
         }
         if foldedText.count > history.items.count * 2 { pruneFoldedText() }
         lastSearch = (query, revision, results)
@@ -165,6 +175,14 @@ final class ClipboardStore {
         if let cached = foldedText[item.id] { return cached }
         let text = FuzzyMatcher.fold(item.searchCorpus, caseSensitive: false)
         foldedText[item.id] = text
+        return text
+    }
+
+    private func foldedAppName(_ name: String, caseSensitive: Bool) -> [UInt32] {
+        let key = (caseSensitive ? "1" : "0") + name
+        if let cached = foldedAppNames[key] { return cached }
+        let text = FuzzyMatcher.fold(name, caseSensitive: caseSensitive)
+        foldedAppNames[key] = text
         return text
     }
 
@@ -273,6 +291,20 @@ final class ClipboardStore {
         guard let url = imageURL(for: item), let image = NSImage(contentsOf: url) else { return nil }
         thumbnails.setObject(image, forKey: file as NSString)
         return image
+    }
+
+    /// Icon of the app an entry was copied from, or nil when unknown or no longer installed.
+    func appIcon(for item: ClipItem) -> NSImage? {
+        guard let bundleID = item.sourceBundleID, !missingApps.contains(bundleID) else { return nil }
+        if let cached = appIcons[bundleID] { return cached }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            missingApps.insert(bundleID)
+            return nil
+        }
+        let icon = NSWorkspace.shared.icon(forFile: url.path)
+        icon.size = NSSize(width: 16, height: 16)
+        appIcons[bundleID] = icon
+        return icon
     }
 
     // MARK: Persistence

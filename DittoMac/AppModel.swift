@@ -52,7 +52,9 @@ final class AppModel {
     }
 
     private func startForUITests(_ testing: UITestConfiguration) {
-        store.seed(UITestConfiguration.sampleTexts.map { ClipItem.text($0, sourceApp: "UITest") })
+        store.seed(UITestConfiguration.samples.map {
+            ClipItem.text($0.text, sourceApp: $0.app, sourceBundleID: $0.bundleID)
+        })
         panel = HistoryPanelController(model: self)
         Diagnostics.panel.notice("UI-test mode started")
         if testing.showPanel { panel?.show() }

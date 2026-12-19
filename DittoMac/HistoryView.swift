@@ -15,7 +15,7 @@ struct HistoryView: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Rechercher  ('exact  ^début  fin$  !exclure  a | b)", text: $state.query)
+                TextField("Rechercher  ('exact  ^début  fin$  !exclure  a | b  @app)", text: $state.query)
                     .textFieldStyle(.plain)
                     .font(.title3)
                     .focused($searchFocused)
@@ -47,7 +47,8 @@ struct HistoryView: View {
                                 let groupAction = state.isMarked(item.id) && markedCount > 1
                                 ClipRow(item: item, index: index, isSelected: index == state.selection,
                                         markNumber: state.markNumber(of: item.id), query: query,
-                                        thumbnail: item.kind == .image ? store.thumbnail(for: item) : nil)
+                                        thumbnail: item.kind == .image ? store.thumbnail(for: item) : nil,
+                                        appIcon: store.appIcon(for: item))
                                     .id(item.id)
                                     .accessibilityIdentifier("clipRow")
                                     .contentShape(Rectangle())
@@ -111,6 +112,7 @@ private struct ClipRow: View {
     let markNumber: Int?
     let query: FuzzyQuery
     let thumbnail: NSImage?
+    let appIcon: NSImage?
 
     private static let maxDisplayedCharacters = 300
 
@@ -142,8 +144,20 @@ private struct ClipRow: View {
                     if item.extraLineCount > 0 {
                         Text("+\(item.extraLineCount) ligne\(item.extraLineCount > 1 ? "s" : "")")
                     }
-                    if let source = item.sourceApp { Text(source) }
-                    Text(item.date, format: .relative(presentation: .named))
+                    if item.sourceApp != nil || appIcon != nil {
+                        HStack(spacing: 3) {
+                            if let appIcon {
+                                Image(nsImage: appIcon)
+                                    .resizable()
+                                    .frame(width: 14, height: 14)
+                                    .accessibilityHidden(true)
+                            }
+                            if let source = item.sourceApp { Text(source) }
+                        }
+                        Text("·")
+                    }
+                    Text(Self.timeLabel(item.date))
+                        .help(item.date.formatted(date: .complete, time: .standard))
                 }
                 .font(.caption)
                 .foregroundStyle(isSelected ? .white.opacity(0.8) : .secondary)
@@ -163,6 +177,20 @@ private struct ClipRow: View {
                     in: RoundedRectangle(cornerRadius: 8))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected || markNumber != nil ? .isSelected : [])
+    }
+
+    /// Copy time: the hour today, then the day as well, briefer for recent days.
+    static func timeLabel(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
+        let time = date.formatted(date: .omitted, time: .shortened)
+        if calendar.isDateInToday(date) { return time }
+        if calendar.isDateInYesterday(date) { return "hier, \(time)" }
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date),
+                                           to: calendar.startOfDay(for: now)).day ?? 0
+        if (0..<7).contains(days) { return date.formatted(.dateTime.weekday(.abbreviated).hour().minute()) }
+        if calendar.isDate(date, equalTo: now, toGranularity: .year) {
+            return date.formatted(.dateTime.day().month(.abbreviated).hour().minute())
+        }
+        return date.formatted(.dateTime.day().month(.abbreviated).year().hour().minute())
     }
 
     /// The title, or for a search the line that matched, with matched characters highlighted.

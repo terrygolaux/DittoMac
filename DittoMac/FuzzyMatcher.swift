@@ -4,16 +4,21 @@ import Foundation
 ///
 /// Term syntax, as in fzf: `abc` fuzzy, `'abc` exact, `^abc` prefix, `abc$` suffix,
 /// `^abc$` whole text, `!abc` excludes (also `!^abc`, `!abc$`).
+/// `@abc` matches the name of the app the entry was copied from instead of its content, with
+/// the same modifiers (`@'abc`, `@^abc`, `@abc$`, `!@abc`); it filters without changing the ranking.
 /// Smart case: a term is case-sensitive only when it contains an uppercase letter.
 /// Accents are always ignored.
 struct FuzzyQuery: Equatable, Sendable {
     enum Mode: Equatable, Sendable { case fuzzy, exact, prefix, suffix, equal }
+    /// What a term is matched against.
+    enum Field: Equatable, Sendable { case content, app }
 
     struct Term: Equatable, Sendable {
         let pattern: [UInt32]
         let mode: Mode
         let inverse: Bool
         let caseSensitive: Bool
+        let field: Field
     }
 
     /// Every group must match; within a group, one term is enough.
@@ -45,6 +50,11 @@ struct FuzzyQuery: Equatable, Sendable {
             mode = .exact
             text = text.dropFirst()
         }
+        var field = Field.content
+        if text.hasPrefix("@") {
+            field = .app
+            text = text.dropFirst()
+        }
         if text.hasPrefix("'") {
             mode = .exact
             text = text.dropFirst()
@@ -59,7 +69,7 @@ struct FuzzyQuery: Equatable, Sendable {
         guard !text.isEmpty else { return nil }
         let caseSensitive = text.contains { $0.isUppercase }
         return Term(pattern: FuzzyMatcher.fold(String(text), caseSensitive: caseSensitive),
-                    mode: mode, inverse: inverse, caseSensitive: caseSensitive)
+                    mode: mode, inverse: inverse, caseSensitive: caseSensitive, field: field)
     }
 }
 
@@ -101,17 +111,19 @@ enum FuzzyMatcher {
     // MARK: Ranking
 
     /// Sums the best term score of every group, or nil when the entry does not match.
-    /// `text` returns the folded text for the requested case sensitivity.
-    static func score(_ query: FuzzyQuery, text: (_ caseSensitive: Bool) -> [UInt32]) -> Int? {
+    /// `text` returns the folded text of a field for the requested case sensitivity.
+    static func score(_ query: FuzzyQuery,
+                      text: (_ field: FuzzyQuery.Field, _ caseSensitive: Bool) -> [UInt32]) -> Int? {
         var total = 0
         for group in query.groups {
             var best: Int?
             for term in group {
-                let match = self.match(term, in: text(term.caseSensitive), positions: false)
+                let match = self.match(term, in: text(term.field, term.caseSensitive), positions: false)
                 if term.inverse {
                     if match == nil { best = max(best ?? 0, 0) }
                 } else if let match {
-                    best = max(best ?? .min, match.score)
+                    // An app filter keeps the content ranking: entries from that app stay in their order.
+                    best = max(best ?? .min, term.field == .app ? 0 : match.score)
                 }
             }
             guard let best else { return nil }
@@ -122,11 +134,11 @@ enum FuzzyMatcher {
 
     /// Matching entries by descending score; equal scores keep their original order.
     static func rank<Item>(_ items: [Item], query: FuzzyQuery,
-                           text: (Item, _ caseSensitive: Bool) -> [UInt32]) -> [Item] {
+                           text: (Item, _ field: FuzzyQuery.Field, _ caseSensitive: Bool) -> [UInt32]) -> [Item] {
         guard !query.isEmpty else { return items }
         var scored: [(index: Int, score: Int)] = []
         for (index, item) in items.enumerated() {
-            if let score = score(query, text: { text(item, $0) }) {
+            if let score = score(query, text: { text(item, $0, $1) }) {
                 scored.append((index, score))
             }
         }
@@ -147,7 +159,8 @@ enum FuzzyMatcher {
         for group in query.groups {
             var groupMatched = false
             for term in group {
-                if term.inverse {
+                // Exclusions and app filters highlight nothing in the content.
+                if term.inverse || term.field == .app {
                     groupMatched = true
                     continue
                 }

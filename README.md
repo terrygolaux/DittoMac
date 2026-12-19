@@ -38,10 +38,15 @@ SwiftUI et AppKit, sans dépendance externe, sur le même modèle que WindowGrid
 | `!mot` | exclut les éléments contenant `mot` (aussi `!^mot` et `!mot$`) |
 | `a b` | les deux termes doivent correspondre |
 | `a \| b` | l’un ou l’autre |
+| `@safari` | copié depuis une app dont le nom correspond (floue, aussi `@'exact`, `@^debut`, `@fin$`) |
+| `!@terminal` | exclut ce qui vient de cette app |
 
 - Smart case : un terme ne tient compte de la casse que s’il contient une majuscule. Les accents sont toujours ignorés.
 - Les résultats sont classés selon le score de fzf (débuts de mots, caractères consécutifs, peu de trous),
   puis, à score égal, par épinglage et récence.
+- Un terme `@app` filtre sans changer le classement : `@safari doc` classe les éléments venus de Safari
+  selon `doc`. Pour chercher un `@` dans le texte, le mettre entre guillemets simples : `'@terry`.
+  Sans nom d’app connu (ancien élément), c’est l’identifiant de bundle qui est comparé.
 - Les caractères trouvés sont surlignés. Pour un texte de plusieurs lignes, la ligne qui correspond
   est affichée à la place de la première ; pour des fichiers, le chemin complet.
 - Seuls les 200 000 premiers caractères d’un élément sont parcourus. Le texte normalisé est mis en cache.
@@ -60,6 +65,10 @@ l’historique et d’ouvrir les préférences (raccourci, nombre d’éléments
 - Rien n’est enregistré non plus quand l’app au premier plan fait partie des apps ignorées
   (préférences > Apps ignorées ; par défaut Trousseau d’accès et Mots de passe). L’app est reconnue
   par son identifiant de bundle au moment où la copie est détectée.
+- Chaque élément retient l’app au premier plan lors de la copie (nom et identifiant de bundle, pour
+  son icône dans la liste) et l’heure : seule l’heure pour aujourd’hui, « hier, 14:32 », le jour de la
+  semaine puis la date au-delà ; la date complète en info-bulle. Recopier un contenu ou le recoller
+  depuis l’historique met l’heure à jour. Les éléments enregistrés avant n’ont pas d’icône.
 - Un contenu identique déjà présent remonte en tête au lieu d’être dupliqué. Les images sont
   reconnues par leur empreinte SHA-256.
 - Sélection multiple : les éléments sont collés dans l’ordre de sélection, séparés par un retour à la

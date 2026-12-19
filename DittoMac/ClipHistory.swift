@@ -15,8 +15,12 @@ struct ClipItem: Identifiable, Codable, Equatable, Sendable {
     let imageHeight: Int?
     /// Identical content shares a fingerprint, so copying it again moves it to the top.
     let fingerprint: String
+    /// When the content was last put on the pasteboard: copied, copied again or pasted from the history.
     var date: Date
+    /// Name of the app that was frontmost when the content was copied.
     var sourceApp: String?
+    /// Its bundle identifier, for the icon; optional so older archives decode unchanged.
+    var sourceBundleID: String?
     /// Set while the entry is pinned; optional so older archives decode unchanged.
     var pinnedAt: Date?
 
@@ -24,7 +28,7 @@ struct ClipItem: Identifiable, Codable, Equatable, Sendable {
 
     init(id: UUID = UUID(), kind: ClipKind, text: String? = nil, filePaths: [String]? = nil,
          imageFile: String? = nil, imageWidth: Int? = nil, imageHeight: Int? = nil,
-         fingerprint: String, date: Date = Date(), sourceApp: String? = nil) {
+         fingerprint: String, date: Date = Date(), sourceApp: String? = nil, sourceBundleID: String? = nil) {
         self.id = id
         self.kind = kind
         self.text = text
@@ -35,22 +39,26 @@ struct ClipItem: Identifiable, Codable, Equatable, Sendable {
         self.fingerprint = fingerprint
         self.date = date
         self.sourceApp = sourceApp
+        self.sourceBundleID = sourceBundleID
     }
 
-    static func text(_ text: String, date: Date = Date(), sourceApp: String? = nil) -> ClipItem {
-        ClipItem(kind: .text, text: text, fingerprint: "t:" + text, date: date, sourceApp: sourceApp)
+    static func text(_ text: String, date: Date = Date(), sourceApp: String? = nil,
+                     sourceBundleID: String? = nil) -> ClipItem {
+        ClipItem(kind: .text, text: text, fingerprint: "t:" + text, date: date,
+                 sourceApp: sourceApp, sourceBundleID: sourceBundleID)
     }
 
-    static func files(_ paths: [String], date: Date = Date(), sourceApp: String? = nil) -> ClipItem {
+    static func files(_ paths: [String], date: Date = Date(), sourceApp: String? = nil,
+                      sourceBundleID: String? = nil) -> ClipItem {
         ClipItem(kind: .files, filePaths: paths, fingerprint: "f:" + paths.joined(separator: "\n"),
-                 date: date, sourceApp: sourceApp)
+                 date: date, sourceApp: sourceApp, sourceBundleID: sourceBundleID)
     }
 
     /// `hash` identifies the image bytes; the store computes it.
     static func image(file: String?, hash: String, width: Int, height: Int,
-                      date: Date = Date(), sourceApp: String? = nil) -> ClipItem {
+                      date: Date = Date(), sourceApp: String? = nil, sourceBundleID: String? = nil) -> ClipItem {
         ClipItem(kind: .image, imageFile: file, imageWidth: width, imageHeight: height,
-                 fingerprint: "i:" + hash, date: date, sourceApp: sourceApp)
+                 fingerprint: "i:" + hash, date: date, sourceApp: sourceApp, sourceBundleID: sourceBundleID)
     }
 
     /// Single-line label for the history list.
@@ -86,6 +94,11 @@ struct ClipItem: Identifiable, Codable, Equatable, Sendable {
         return text.count > FuzzyMatcher.maxSearchedCharacters
             ? String(text.prefix(FuzzyMatcher.maxSearchedCharacters))
             : text
+    }
+
+    /// What `@app` terms match: the app name, or its bundle identifier when the name is unknown.
+    var sourceSearchText: String {
+        sourceApp ?? sourceBundleID ?? ""
     }
 
     var searchableText: String {
@@ -132,7 +145,11 @@ struct ClipboardHistory: Equatable, Sendable {
         if let index = items.firstIndex(where: { $0.fingerprint == item.fingerprint }) {
             var existing = items.remove(at: index)
             existing.date = item.date
-            existing.sourceApp = item.sourceApp ?? existing.sourceApp
+            // The name and the bundle identifier describe the same app: replace them together.
+            if item.sourceApp != nil || item.sourceBundleID != nil {
+                existing.sourceApp = item.sourceApp
+                existing.sourceBundleID = item.sourceBundleID
+            }
             items.insert(existing, at: 0)
             // A new file written for a duplicate is not referenced by any entry.
             if let file = item.imageFile, file != existing.imageFile { return [item] }
@@ -179,8 +196,8 @@ struct ClipboardHistory: Equatable, Sendable {
     /// fzf-style search over the display order, best matches first.
     /// ClipboardStore uses its cached variant; this one folds the text on every call.
     func search(_ query: String) -> [ClipItem] {
-        FuzzyMatcher.rank(ordered, query: FuzzyQuery(query)) { item, caseSensitive in
-            FuzzyMatcher.fold(item.searchCorpus, caseSensitive: caseSensitive)
+        FuzzyMatcher.rank(ordered, query: FuzzyQuery(query)) { item, field, caseSensitive in
+            FuzzyMatcher.fold(field == .app ? item.sourceSearchText : item.searchCorpus, caseSensitive: caseSensitive)
         }
     }
 

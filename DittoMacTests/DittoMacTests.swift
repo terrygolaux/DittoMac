@@ -88,7 +88,8 @@ struct ClipboardHistoryTests {
     }
 
     @Test func entriesSurviveEncoding() throws {
-        let item = ClipItem.text("bonjour", date: Date(timeIntervalSince1970: 1000), sourceApp: "Safari")
+        let item = ClipItem.text("bonjour", date: Date(timeIntervalSince1970: 1000), sourceApp: "Safari",
+                                 sourceBundleID: "com.apple.Safari")
         let decoded = try JSONDecoder().decode(ClipItem.self, from: JSONEncoder().encode(item))
         #expect(decoded == item)
     }
@@ -125,6 +126,18 @@ struct ClipboardHistoryTests {
         let json = #"{"id":"8C1D2F4E-1111-4222-8333-944455556666","kind":"text","text":"x","fingerprint":"t:x","date":0}"#
         let item = try JSONDecoder().decode(ClipItem.self, from: Data(json.utf8))
         #expect(!item.isPinned)
+        #expect(item.sourceBundleID == nil)
+    }
+
+    @Test func copyingAgainReplacesTheSourceApp() {
+        var history = ClipboardHistory()
+        history.add(.text("x", sourceApp: "Safari", sourceBundleID: "com.apple.Safari"))
+        history.add(.text("x", sourceApp: "Notes", sourceBundleID: "com.apple.Notes"))
+        #expect(history.items[0].sourceApp == "Notes")
+        #expect(history.items[0].sourceBundleID == "com.apple.Notes")
+        // An unknown source keeps the one already recorded.
+        history.add(.text("x"))
+        #expect(history.items[0].sourceBundleID == "com.apple.Notes")
     }
 }
 
@@ -183,6 +196,37 @@ struct FuzzyMatcherTests {
         #expect(query.groups.map(\.count) == [2, 1])
         #expect(FuzzyQuery("!x").groups[0][0].inverse)
         #expect(FuzzyQuery("$").groups[0][0].mode == .fuzzy)
+    }
+
+    @Test func appFilter() {
+        var history = ClipboardHistory()
+        history.add(.text("commande ls", sourceApp: "Terminal", sourceBundleID: "com.apple.Terminal"))
+        history.add(.text("https://exemple.fr", sourceApp: "Safari", sourceBundleID: "com.apple.Safari"))
+        history.add(.text("liste safari", sourceApp: "Notes", sourceBundleID: "com.apple.Notes"))
+        history.add(.text("sans source"))
+        history.add(.text("ancien", sourceBundleID: "com.example.Old"))
+        func texts(_ query: String) -> [String] { history.search(query).compactMap(\.text) }
+        #expect(texts("@safari") == ["https://exemple.fr"])  // the app, not the content
+        #expect(texts("@SAF").isEmpty)                        // smart case
+        #expect(texts("@term ls") == ["commande ls"])
+        #expect(texts("@term exemple").isEmpty)
+        #expect(Set(texts("@safari | @notes")) == ["https://exemple.fr", "liste safari"])
+        #expect(texts("!@terminal !@safari !@notes") == ["ancien", "sans source"])
+        #expect(texts("@^not") == ["liste safari"])
+        #expect(texts("@old") == ["ancien"])                  // no name: the bundle identifier
+        #expect(texts("'@safari").isEmpty)                    // quoted: searched in the content
+        #expect(FuzzyQuery("@").isEmpty)
+        #expect(FuzzyQuery("!@x").groups[0][0].field == .app)
+        #expect(FuzzyQuery("!@x").groups[0][0].inverse)
+    }
+
+    @Test func appFilterKeepsContentRanking() {
+        // Recency would put "xaxxbxxcxx" first: the content score must still decide.
+        var history = ClipboardHistory()
+        history.add(.text("abc", sourceApp: "Notes"))
+        history.add(.text("xaxxbxxcxx", sourceApp: "Notes"))
+        #expect(history.search("@notes abc").compactMap(\.text) == ["abc", "xaxxbxxcxx"])
+        #expect(FuzzyMatcher.highlights(of: FuzzyQuery("@notes abc"), in: "abc").positions == [0, 1, 2])
     }
 
     @Test func highlightsReportCharacterOffsets() {

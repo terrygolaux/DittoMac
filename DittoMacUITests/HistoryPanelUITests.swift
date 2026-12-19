@@ -1,7 +1,7 @@
 import XCTest
 
 /// Drives the history panel in UI-test mode: a temporary history seeded with
-/// UITestConfiguration.sampleTexts, no global shortcut, no real pasteboard or ⌘V.
+/// UITestConfiguration.samples, no global shortcut, no real pasteboard or ⌘V.
 final class HistoryPanelUITests: XCTestCase {
     private var app: XCUIApplication!
 
@@ -64,6 +64,17 @@ final class HistoryPanelUITests: XCTestCase {
         searchField.typeKey("a", modifierFlags: .command)
         app.typeText("!e")
         // Every sample contains an "e" (accents ignored), so excluding it leaves nothing.
+        waitForRowCount(0)
+    }
+
+    func testAppFilter() {
+        app.typeText("@safari")
+        waitForRowCount(1)
+        searchField.typeKey("a", modifierFlags: .command)
+        app.typeText("@term")
+        waitForRowCount(2)
+        searchField.typeKey("a", modifierFlags: .command)
+        app.typeText("!@terminal git")
         waitForRowCount(0)
     }
 

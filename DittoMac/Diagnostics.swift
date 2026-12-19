@@ -37,12 +37,12 @@ struct UITestConfiguration {
         #endif
     }()
 
-    /// Oldest first, so the last one is at the top of the history.
-    static let sampleTexts = [
-        "export PATH=/usr/local/bin:$PATH",
-        "Bonjour,\nvoici le mot de passe Wi-Fi du bureau\nMerci",
-        "git commit --amend --no-edit",
-        "Réunion de lundi à 10 h",
-        "https://example.com/documentation",
+    /// Oldest first, so the last one is at the top of the history; each with the app it came from.
+    static let samples: [(text: String, app: String, bundleID: String)] = [
+        ("export PATH=/usr/local/bin:$PATH", "Terminal", "com.apple.Terminal"),
+        ("Bonjour,\nvoici le mot de passe Wi-Fi du bureau\nMerci", "Mail", "com.apple.mail"),
+        ("git commit --amend --no-edit", "Terminal", "com.apple.Terminal"),
+        ("Réunion de lundi à 10 h", "Notes", "com.apple.Notes"),
+        ("https://example.com/documentation", "Safari", "com.apple.Safari"),
     ]
 }
