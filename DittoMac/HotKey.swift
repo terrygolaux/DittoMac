@@ -79,23 +79,40 @@ struct HotKeyShortcut: Codable, Equatable {
 final class HotKeyCenter {
     private static let logger = Logger(subsystem: "dev.terry.DittoMac", category: "GlobalShortcut")
     private var hotKey: EventHotKeyRef?
+    /// ⎋ with the shortcut's modifiers, registered only while a paste on release is armed:
+    /// with ⌘ held, the panel does not receive ⌘⎋ as an ordinary key event.
+    private var cancelHotKey: EventHotKeyRef?
+    private static let shortcutSignature: OSType = 0x44544D43 // "DTMC"
+    private static let cancelSignature: OSType = 0x44544D58 // "DTMX"
     private var eventHandler: EventHandlerRef?
     private var registered: HotKeyShortcut?
     private var nextID: UInt32 = 1
     private let onPress: () -> Void
+    private let onCancel: () -> Void
 
-    init(onPress: @escaping () -> Void) {
+    init(onPress: @escaping () -> Void, onCancel: @escaping () -> Void = {}) {
         self.onPress = onPress
+        self.onCancel = onCancel
         var eventType = EventTypeSpec(eventClass: OSType(kEventClassKeyboard),
                                       eventKind: UInt32(kEventHotKeyPressed))
         let status = InstallEventHandler(
             GetApplicationEventTarget(),
-            { _, _, context in
-                guard let context else { return OSStatus(eventNotHandledErr) }
-                MainActor.assumeIsolated {
-                    Unmanaged<HotKeyCenter>.fromOpaque(context).takeUnretainedValue().onPress()
+            { _, event, context in
+                guard let context, let event else { return OSStatus(eventNotHandledErr) }
+                var identifier = EventHotKeyID()
+                let status = GetEventParameter(event, EventParamName(kEventParamDirectObject),
+                                               EventParamType(typeEventHotKeyID), nil,
+                                               MemoryLayout<EventHotKeyID>.size, nil, &identifier)
+                guard status == noErr else { return status }
+                return MainActor.assumeIsolated {
+                    let center = Unmanaged<HotKeyCenter>.fromOpaque(context).takeUnretainedValue()
+                    switch identifier.signature {
+                    case HotKeyCenter.shortcutSignature: center.onPress()
+                    case HotKeyCenter.cancelSignature: center.onCancel()
+                    default: return OSStatus(eventNotHandledErr)
+                    }
+                    return noErr
                 }
-                return noErr
             },
             1, &eventType, Unmanaged.passUnretained(self).toOpaque(), &eventHandler
         )
@@ -104,13 +121,14 @@ final class HotKeyCenter {
 
     isolated deinit {
         if let hotKey { UnregisterEventHotKey(hotKey) }
+        if let cancelHotKey { UnregisterEventHotKey(cancelHotKey) }
         if let eventHandler { RemoveEventHandler(eventHandler) }
     }
 
     func register(_ shortcut: HotKeyShortcut) -> OSStatus {
         if registered == shortcut { return noErr }
         guard eventHandler != nil else { return OSStatus(eventNotHandledErr) }
-        let identifier = EventHotKeyID(signature: 0x44544D43, id: nextID) // "DTMC"
+        let identifier = EventHotKeyID(signature: Self.shortcutSignature, id: nextID)
         nextID &+= 1
         var candidate: EventHotKeyRef?
         let status = RegisterEventHotKey(shortcut.keyCode, shortcut.modifiers, identifier,
@@ -123,5 +141,20 @@ final class HotKeyCenter {
         }
         Self.logger.notice("Hot-key registration status: \(status)")
         return status
+    }
+
+    /// Registers ⎋ with the current shortcut's modifiers, or removes it.
+    func setCancelKeyActive(_ active: Bool) {
+        if let cancelHotKey {
+            UnregisterEventHotKey(cancelHotKey)
+            self.cancelHotKey = nil
+        }
+        guard active, let registered else { return }
+        var candidate: EventHotKeyRef?
+        let status = RegisterEventHotKey(UInt32(kVK_Escape), registered.modifiers,
+                                         EventHotKeyID(signature: Self.cancelSignature, id: 1),
+                                         GetApplicationEventTarget(), 0, &candidate)
+        if status == noErr { cancelHotKey = candidate }
+        Self.logger.notice("Cancel-key registration (active: \(active)) status: \(status)")
     }
 }

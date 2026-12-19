@@ -20,6 +20,8 @@ final class HistoryPanelState {
     /// Marks survive a new search, as in fzf.
     var marked: [UUID] = []
     var notice: String?
+    /// Set when the shortcut moved the cursor: releasing its modifiers then pastes, as ⌘⇥ switches apps.
+    var pasteOnRelease = false
 
     func isMarked(_ id: UUID) -> Bool { marked.contains(id) }
 
@@ -48,8 +50,8 @@ final class HistoryPanelController {
     private var panel: NSPanel?
     private var keyMonitor: Any?
     private var flagsMonitor: Any?
-    /// Set when the shortcut moved the cursor: releasing its modifiers then pastes, as ⌘⇥ switches apps.
-    private var navigatedWithShortcut = false
+    /// Turns the global ⎋ registration on while a paste on release is armed.
+    var onPasteArmedChange: (Bool) -> Void = { _ in }
     private var outsideMonitor: Any?
     private var resignObserver: NSObjectProtocol?
     private var targetApp: NSRunningApplication?
@@ -74,19 +76,33 @@ final class HistoryPanelController {
 
     private func cycleWithShortcut(by offset: Int) {
         cycle(by: offset)
-        navigatedWithShortcut = model.pasteOnModifierRelease
+        setPasteOnRelease(model.pasteOnModifierRelease)
+    }
+
+    private func setPasteOnRelease(_ armed: Bool) {
+        guard state.pasteOnRelease != armed else { return }
+        state.pasteOnRelease = armed
+        onPasteArmedChange(armed)
+    }
+
+    /// ⎋ before releasing the shortcut: no paste, the panel stays open on the reached entry.
+    func cancelPasteOnRelease() {
+        guard state.pasteOnRelease else { return }
+        setPasteOnRelease(false)
+        Diagnostics.panel.notice("Paste on release cancelled")
     }
 
     /// Pastes once none of the shortcut's modifiers (⇧ aside) is held after navigating with it.
     private func handleFlagsChanged(_ event: NSEvent) {
-        guard navigatedWithShortcut, let panel, event.window === panel else { return }
+        guard state.pasteOnRelease, let panel, event.window === panel else { return }
+        Diagnostics.panel.debug("flagsChanged: \(event.modifierFlags.rawValue, privacy: .public)")
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let required = model.shortcut.modifiers
         let held = (required & UInt32(controlKey) != 0 && flags.contains(.control))
             || (required & UInt32(optionKey) != 0 && flags.contains(.option))
             || (required & UInt32(cmdKey) != 0 && flags.contains(.command))
         guard !held else { return }
-        navigatedWithShortcut = false
+        setPasteOnRelease(false)
         Diagnostics.panel.notice("Shortcut modifiers released: pasting the selection")
         paste(selectedItems(in: results))
     }
@@ -116,7 +132,7 @@ final class HistoryPanelController {
         state.selection = 0
         state.marked = []
         state.notice = nil
-        navigatedWithShortcut = false
+        setPasteOnRelease(false)
 
         let mouse = NSEvent.mouseLocation
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.screens.first else { return }
@@ -239,6 +255,7 @@ final class HistoryPanelController {
     private func handleKey(_ event: NSEvent) -> Bool {
         guard let panel, event.window === panel else { return false }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        Diagnostics.panel.debug("keyDown \(event.keyCode, privacy: .public), flags \(flags.rawValue, privacy: .public)")
         let items = results
         if isHistoryShortcut(event, flags: flags) {
             // Pressing the shortcut again moves down; with an added ⇧ it moves up.
@@ -248,8 +265,10 @@ final class HistoryPanelController {
         }
         switch Int(event.keyCode) {
         case kVK_Escape:
-            // First Escape drops the multi-selection, the next one closes.
-            if state.marked.isEmpty { dismiss() } else { state.marked = [] }
+            // Escape first cancels the paste on release, then drops the multi-selection, then closes.
+            if state.pasteOnRelease {
+                cancelPasteOnRelease()
+            } else if state.marked.isEmpty { dismiss() } else { state.marked = [] }
         case kVK_Tab:
             // fzf: Tab marks or unmarks the current row and moves on; ⇧Tab moves up.
             guard items.indices.contains(state.selection) else { break }
@@ -398,7 +417,7 @@ final class HistoryPanelController {
         if let outsideMonitor { NSEvent.removeMonitor(outsideMonitor) }
         if let flagsMonitor { NSEvent.removeMonitor(flagsMonitor) }
         flagsMonitor = nil
-        navigatedWithShortcut = false
+        setPasteOnRelease(false)
         if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
         keyMonitor = nil
         outsideMonitor = nil

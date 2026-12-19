@@ -97,6 +97,7 @@ struct HistoryView: View {
     }
 
     private var footerHint: String {
+        if state.pasteOnRelease { return "Relâcher le raccourci pour coller · Échap annuler" }
         let count = state.marked.count
         guard count > 0 else { return "↩ coller · ⇥ sélection multiple · ⌘P épingler · ⌘⌫ supprimer" }
         return "\(count) sélectionné\(count > 1 ? "s" : "") · ↩ coller ensemble · Échap désélectionner"

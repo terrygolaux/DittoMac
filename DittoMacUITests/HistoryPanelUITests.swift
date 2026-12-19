@@ -97,6 +97,28 @@ final class HistoryPanelUITests: XCTestCase {
         waitForFooter("Collé : Réunion de lundi à 10 h")
     }
 
+    /// Holding the modifiers: two presses move down twice, releasing pastes the third row.
+    func testHoldingModifiersThenReleasingPastes() {
+        XCUIElement.perform(withKeyModifiers: [.control, .option]) {
+            app.typeKey("v", modifierFlags: [.control, .option])
+            app.typeKey("v", modifierFlags: [.control, .option])
+            waitForFooter("Relâcher le raccourci pour coller · Échap annuler")
+        }
+        waitForFooter("Collé : git commit --amend --no-edit")
+    }
+
+    /// Escape, modifiers still held, cancels the paste on release and keeps the panel open.
+    func testEscapeCancelsPasteOnRelease() {
+        XCUIElement.perform(withKeyModifiers: [.control, .option]) {
+            app.typeKey("v", modifierFlags: [.control, .option])
+            app.typeKey(.escape, modifierFlags: [.control, .option])
+        }
+        waitForFooter("↩ coller · ⇥ sélection multiple · ⌘P épingler · ⌘⌫ supprimer")
+        XCTAssertTrue(searchField.exists)
+        app.typeKey(.return, modifierFlags: [])
+        waitForFooter("Collé : Réunion de lundi à 10 h")
+    }
+
     /// Releasing the modifiers without having navigated with the shortcut pastes nothing.
     func testReleasingModifiersAloneDoesNotPaste() {
         app.typeKey(.downArrow, modifierFlags: .command)

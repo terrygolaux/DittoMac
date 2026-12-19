@@ -15,6 +15,7 @@ SwiftUI et AppKit, sans dépendance externe, sur le même modèle que WindowGrid
      Relâcher alors les modificateurs colle l’élément sélectionné, comme ⌘⇥ change d’app
      (option « Coller en relâchant le raccourci après l’avoir répété » dans les préférences, activée par défaut).
      Un simple appui pour ouvrir le panneau ne colle rien : on peut ensuite chercher normalement.
+     Pour annuler, appuyer sur **Échap** avant de relâcher : le panneau reste ouvert, sur l’élément atteint.
    - **⌘1…⌘9** collent directement l’un des neuf premiers éléments.
    - **⌘P** épingle ou désépingle l’élément sélectionné (aussi par clic droit).
    - Sélection multiple : **⇥** sélectionne l’élément et descend (⇧⇥ monte), **⇧↑/⇧↓** étendent la

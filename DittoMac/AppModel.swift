@@ -40,9 +40,15 @@ final class AppModel {
             return
         }
         store.startMonitoring()
-        panel = HistoryPanelController(model: self)
-        hotKeys = HotKeyCenter { [weak self] in self?.historyShortcutPressed() }
-        reportRegistration(hotKeys?.register(shortcut) ?? OSStatus(eventNotHandledErr))
+        let panel = HistoryPanelController(model: self)
+        self.panel = panel
+        let hotKeys = HotKeyCenter(
+            onPress: { [weak self] in self?.historyShortcutPressed() },
+            onCancel: { [weak panel] in panel?.cancelPasteOnRelease() }
+        )
+        self.hotKeys = hotKeys
+        panel.onPasteArmedChange = { [weak hotKeys] armed in hotKeys?.setCancelKeyActive(armed) }
+        reportRegistration(hotKeys.register(shortcut))
     }
 
     private func startForUITests(_ testing: UITestConfiguration) {
