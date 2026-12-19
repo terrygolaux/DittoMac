@@ -10,6 +10,11 @@ SwiftUI et AppKit, sans dépendance externe, sur le même modèle que WindowGrid
 3. Appuyer sur **⌃⌥V** (modifiable dans les préférences) pour ouvrir l’historique près du pointeur.
    - Taper pour filtrer, en recherche floue façon fzf (voir ci-dessous).
    - ↑/↓ (ou Page ↑/↓) pour naviguer, **↩** ou double-clic pour coller.
+   - Comme dans Ditto, rappuyer sur le raccourci en gardant les modificateurs (⌃⌥V V V…) descend
+     d’un élément à chaque appui, en revenant en haut après le dernier ; avec **⇧** en plus, il remonte.
+     Relâcher alors les modificateurs colle l’élément sélectionné, comme ⌘⇥ change d’app
+     (option « Coller en relâchant le raccourci après l’avoir répété » dans les préférences, activée par défaut).
+     Un simple appui pour ouvrir le panneau ne colle rien : on peut ensuite chercher normalement.
    - **⌘1…⌘9** collent directement l’un des neuf premiers éléments.
    - **⌘P** épingle ou désépingle l’élément sélectionné (aussi par clic droit).
    - Sélection multiple : **⇥** sélectionne l’élément et descend (⇧⇥ monte), **⇧↑/⇧↓** étendent la

@@ -47,6 +47,9 @@ final class HistoryPanelController {
     private let state = HistoryPanelState()
     private var panel: NSPanel?
     private var keyMonitor: Any?
+    private var flagsMonitor: Any?
+    /// Set when the shortcut moved the cursor: releasing its modifiers then pastes, as ⌘⇥ switches apps.
+    private var navigatedWithShortcut = false
     private var outsideMonitor: Any?
     private var resignObserver: NSObjectProtocol?
     private var targetApp: NSRunningApplication?
@@ -57,8 +60,50 @@ final class HistoryPanelController {
 
     var isVisible: Bool { panel != nil }
 
-    func toggle() {
-        if panel != nil { dismiss() } else { show() }
+    /// As in Ditto: the first press opens the panel, each further press moves down the history,
+    /// wrapping to the top after the last entry.
+    func showOrAdvance() {
+        if panel == nil { show() } else { cycleWithShortcut(by: 1) }
+    }
+
+    private func cycle(by offset: Int) {
+        let count = results.count
+        guard count > 0 else { return }
+        state.selection = ((state.selection + offset) % count + count) % count
+    }
+
+    private func cycleWithShortcut(by offset: Int) {
+        cycle(by: offset)
+        navigatedWithShortcut = model.pasteOnModifierRelease
+    }
+
+    /// Pastes once none of the shortcut's modifiers (⇧ aside) is held after navigating with it.
+    private func handleFlagsChanged(_ event: NSEvent) {
+        guard navigatedWithShortcut, let panel, event.window === panel else { return }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let required = model.shortcut.modifiers
+        let held = (required & UInt32(controlKey) != 0 && flags.contains(.control))
+            || (required & UInt32(optionKey) != 0 && flags.contains(.option))
+            || (required & UInt32(cmdKey) != 0 && flags.contains(.command))
+        guard !held else { return }
+        navigatedWithShortcut = false
+        Diagnostics.panel.notice("Shortcut modifiers released: pasting the selection")
+        paste(selectedItems(in: results))
+    }
+
+    /// True when the event is the global shortcut, with or without an extra ⇧.
+    /// The global registration normally swallows the exact combination; this catches ⇧ and UI tests.
+    private func isHistoryShortcut(_ event: NSEvent, flags: NSEvent.ModifierFlags) -> Bool {
+        let shortcut = model.shortcut
+        guard UInt32(event.keyCode) == shortcut.keyCode else { return false }
+        var modifiers: UInt32 = 0
+        if flags.contains(.control) { modifiers |= UInt32(controlKey) }
+        if flags.contains(.option) { modifiers |= UInt32(optionKey) }
+        if flags.contains(.shift) { modifiers |= UInt32(shiftKey) }
+        if flags.contains(.command) { modifiers |= UInt32(cmdKey) }
+        let shift = UInt32(shiftKey)
+        return modifiers == shortcut.modifiers
+            || (shortcut.modifiers & shift == 0 && modifiers == shortcut.modifiers | shift)
     }
 
     private var results: [ClipItem] { model.store.search(state.query) }
@@ -71,6 +116,7 @@ final class HistoryPanelController {
         state.selection = 0
         state.marked = []
         state.notice = nil
+        navigatedWithShortcut = false
 
         let mouse = NSEvent.mouseLocation
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.screens.first else { return }
@@ -117,6 +163,10 @@ final class HistoryPanelController {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             let handled = MainActor.assumeIsolated { self?.handleKey(event) ?? false }
             return handled ? nil : event
+        }
+        flagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            MainActor.assumeIsolated { self?.handleFlagsChanged(event) }
+            return event
         }
         outsideMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             Task { @MainActor in self?.dismiss() }
@@ -190,6 +240,12 @@ final class HistoryPanelController {
         guard let panel, event.window === panel else { return false }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let items = results
+        if isHistoryShortcut(event, flags: flags) {
+            // Pressing the shortcut again moves down; with an added ⇧ it moves up.
+            let up = flags.contains(.shift) && model.shortcut.modifiers & UInt32(shiftKey) == 0
+            cycleWithShortcut(by: up ? -1 : 1)
+            return true
+        }
         switch Int(event.keyCode) {
         case kVK_Escape:
             // First Escape drops the multi-selection, the next one closes.
@@ -340,6 +396,9 @@ final class HistoryPanelController {
         self.panel = nil
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         if let outsideMonitor { NSEvent.removeMonitor(outsideMonitor) }
+        if let flagsMonitor { NSEvent.removeMonitor(flagsMonitor) }
+        flagsMonitor = nil
+        navigatedWithShortcut = false
         if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
         keyMonitor = nil
         outsideMonitor = nil

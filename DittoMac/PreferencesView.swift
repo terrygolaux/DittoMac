@@ -13,6 +13,10 @@ struct PreferencesView: View {
                 Toggle("Coller automatiquement dans l’app active", isOn: Binding(
                     get: { model.autoPaste }, set: { model.autoPaste = $0 }
                 ))
+                Toggle("Coller en relâchant le raccourci après l’avoir répété", isOn: Binding(
+                    get: { model.pasteOnModifierRelease }, set: { model.pasteOnModifierRelease = $0 }
+                ))
+                .help("Comme ⌘⇥ : rappuyer sur la touche du raccourci descend dans l’historique, relâcher les modificateurs colle.")
                 LabeledContent("Accessibilité") {
                     HStack {
                         Label(model.hasPermission ? "Autorisée" : "Non autorisée",

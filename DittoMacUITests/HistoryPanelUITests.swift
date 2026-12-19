@@ -13,6 +13,9 @@ final class HistoryPanelUITests: XCTestCase {
         if name.contains("testConfiguredSeparatorIsUsed") {
             app.launchArguments += ["-pasteSeparator", "comma"]
         }
+        if name.contains("testRepeatedShortcutMovesDown") {
+            app.launchArguments += ["-pasteOnModifierRelease", "NO"]
+        }
         app.launch()
         XCTAssertTrue(searchField.waitForExistence(timeout: 5), "Le panneau ne s’est pas ouvert")
     }
@@ -76,6 +79,29 @@ final class HistoryPanelUITests: XCTestCase {
         app.typeKey(.return, modifierFlags: [])
         // Newest first: the second row is the fourth sample.
         waitForFooter("Collé : Réunion de lundi à 10 h")
+    }
+
+    /// As in Ditto: pressing the shortcut again (⌃⌥V by default) moves down, ⇧ moves back up.
+    func testRepeatedShortcutMovesDown() {
+        app.typeKey("v", modifierFlags: [.control, .option])
+        app.typeKey("v", modifierFlags: [.control, .option])
+        app.typeKey("v", modifierFlags: [.control, .option, .shift])
+        app.typeKey(.return, modifierFlags: [])
+        // Newest first: the second row is the fourth sample.
+        waitForFooter("Collé : Réunion de lundi à 10 h")
+    }
+
+    /// typeKey releases the modifiers after the key: moving down with the shortcut, then releasing, pastes.
+    func testReleasingShortcutModifiersPastes() {
+        app.typeKey("v", modifierFlags: [.control, .option])
+        waitForFooter("Collé : Réunion de lundi à 10 h")
+    }
+
+    /// Releasing the modifiers without having navigated with the shortcut pastes nothing.
+    func testReleasingModifiersAloneDoesNotPaste() {
+        app.typeKey(.downArrow, modifierFlags: .command)
+        waitForFooter("↩ coller · ⇥ sélection multiple · ⌘P épingler · ⌘⌫ supprimer")
+        XCTAssertTrue(searchField.exists)
     }
 
     func testEscapeClosesPanel() {

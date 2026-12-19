@@ -7,7 +7,8 @@ import Observation
 @Observable
 final class AppModel {
     let store = ClipboardStore(directory: UITestConfiguration.current?.directory)
-    private(set) var shortcut = HotKeyShortcut.load()
+    /// UI tests use the default shortcut, whatever the user saved.
+    private(set) var shortcut = UITestConfiguration.current == nil ? HotKeyShortcut.load() : .standard
     private(set) var shortcutStatus = "Raccourci non initialisé"
     private(set) var shortcutRegistrationFailed = false
     private(set) var hasPermission = PasteService.isTrusted
@@ -15,6 +16,10 @@ final class AppModel {
     var isRecordingShortcut = false
     var autoPaste = UserDefaults.standard.object(forKey: "autoPaste") as? Bool ?? true {
         didSet { UserDefaults.standard.set(autoPaste, forKey: "autoPaste") }
+    }
+    /// After moving down with the shortcut, releasing its modifiers pastes the selection.
+    var pasteOnModifierRelease = UserDefaults.standard.object(forKey: "pasteOnModifierRelease") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(pasteOnModifierRelease, forKey: "pasteOnModifierRelease") }
     }
     var pasteSeparator = UserDefaults.standard.string(forKey: "pasteSeparator")
         .flatMap(PasteSeparator.init(rawValue:)) ?? .standard {
@@ -36,7 +41,7 @@ final class AppModel {
         }
         store.startMonitoring()
         panel = HistoryPanelController(model: self)
-        hotKeys = HotKeyCenter { [weak self] in self?.toggleHistory() }
+        hotKeys = HotKeyCenter { [weak self] in self?.historyShortcutPressed() }
         reportRegistration(hotKeys?.register(shortcut) ?? OSStatus(eventNotHandledErr))
     }
 
@@ -47,9 +52,9 @@ final class AppModel {
         if testing.showPanel { panel?.show() }
     }
 
-    func toggleHistory() {
+    func historyShortcutPressed() {
         guard !isRecordingShortcut else { return }
-        panel?.toggle()
+        panel?.showOrAdvance()
     }
 
     func showHistory() {
