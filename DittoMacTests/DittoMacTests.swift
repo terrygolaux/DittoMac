@@ -30,6 +30,32 @@ struct ClipboardHistoryTests {
         #expect(history.add(.image(file: nil, hash: "h", width: 2, height: 2)).isEmpty)
     }
 
+    @Test func copyingTextAgainKeepsTheLatestFormattingAndFreesTheOldFile() {
+        var history = ClipboardHistory()
+        history.add(.text("titre", richFile: "a.plist"))
+        let id = history.items[0].id
+        let restyled = history.add(.text("titre", richFile: "b.plist"))
+        #expect(restyled.map(\.richFile) == ["a.plist"])
+        #expect(history.items.count == 1)
+        #expect(history.items[0].id == id)
+        #expect(history.items[0].richFile == "b.plist")
+        // Copied again without formatting, from a terminal for example: the text becomes plain.
+        let plain = history.add(.text("titre"))
+        #expect(plain.map(\.richFile) == ["b.plist"])
+        #expect(history.items[0].hasRichText == false)
+        #expect(history.add(.text("titre")).isEmpty)
+    }
+
+    @Test func archivesWithoutFormattingStillDecode() throws {
+        let item = ClipItem.text("bonjour", richFile: "r.plist")
+        var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(item)) as! [String: Any]
+        #expect(json["richFile"] as? String == "r.plist")
+        json["richFile"] = nil
+        let old = try JSONDecoder().decode(ClipItem.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(old.text == "bonjour")
+        #expect(old.hasRichText == false)
+    }
+
     @Test func limitEvictsOldestEntries() {
         var history = ClipboardHistory(limit: 10)
         for index in 0..<10 { history.add(.text("\(index)")) }

@@ -13,6 +13,9 @@ struct ClipItem: Identifiable, Codable, Equatable, Sendable {
     let imageFile: String?
     let imageWidth: Int?
     let imageHeight: Int?
+    /// File holding the formatted versions of a text (RTF, HTML), beside the history.
+    /// Optional so older archives decode unchanged; var because copying the text again replaces it.
+    var richFile: String?
     /// Identical content shares a fingerprint, so copying it again moves it to the top.
     let fingerprint: String
     /// When the content was last put on the pasteboard: copied, copied again or pasted from the history.
@@ -25,9 +28,10 @@ struct ClipItem: Identifiable, Codable, Equatable, Sendable {
     var pinnedAt: Date?
 
     var isPinned: Bool { pinnedAt != nil }
+    var hasRichText: Bool { kind == .text && richFile != nil }
 
     init(id: UUID = UUID(), kind: ClipKind, text: String? = nil, filePaths: [String]? = nil,
-         imageFile: String? = nil, imageWidth: Int? = nil, imageHeight: Int? = nil,
+         imageFile: String? = nil, imageWidth: Int? = nil, imageHeight: Int? = nil, richFile: String? = nil,
          fingerprint: String, date: Date = Date(), sourceApp: String? = nil, sourceBundleID: String? = nil) {
         self.id = id
         self.kind = kind
@@ -36,15 +40,17 @@ struct ClipItem: Identifiable, Codable, Equatable, Sendable {
         self.imageFile = imageFile
         self.imageWidth = imageWidth
         self.imageHeight = imageHeight
+        self.richFile = richFile
         self.fingerprint = fingerprint
         self.date = date
         self.sourceApp = sourceApp
         self.sourceBundleID = sourceBundleID
     }
 
-    static func text(_ text: String, date: Date = Date(), sourceApp: String? = nil,
+    /// The fingerprint ignores the formatting: the same text copied with another style stays one entry.
+    static func text(_ text: String, richFile: String? = nil, date: Date = Date(), sourceApp: String? = nil,
                      sourceBundleID: String? = nil) -> ClipItem {
-        ClipItem(kind: .text, text: text, fingerprint: "t:" + text, date: date,
+        ClipItem(kind: .text, text: text, richFile: richFile, fingerprint: "t:" + text, date: date,
                  sourceApp: sourceApp, sourceBundleID: sourceBundleID)
     }
 
@@ -150,10 +156,18 @@ struct ClipboardHistory: Equatable, Sendable {
                 existing.sourceApp = item.sourceApp
                 existing.sourceBundleID = item.sourceBundleID
             }
+            // The latest copy's formatting wins, as the pasteboard would have it; the old file goes.
+            var unused: [ClipItem] = []
+            if existing.kind == .text, existing.richFile != item.richFile {
+                if let old = existing.richFile {
+                    unused.append(ClipItem(kind: .text, richFile: old, fingerprint: ""))
+                }
+                existing.richFile = item.richFile
+            }
             items.insert(existing, at: 0)
             // A new file written for a duplicate is not referenced by any entry.
-            if let file = item.imageFile, file != existing.imageFile { return [item] }
-            return []
+            if let file = item.imageFile, file != existing.imageFile { unused.append(item) }
+            return unused
         }
         items.insert(item, at: 0)
         return trim()

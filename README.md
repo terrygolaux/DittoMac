@@ -17,6 +17,10 @@ SwiftUI et AppKit, sans dépendance externe, sur le même modèle que WindowGrid
      Un simple appui pour ouvrir le panneau ne colle rien : on peut ensuite chercher normalement.
      Pour annuler, appuyer sur **Échap** avant de relâcher : le panneau reste ouvert, sur l’élément atteint.
    - **⌘1…⌘9** collent directement l’un des neuf premiers éléments.
+   - Le texte garde sa mise en forme (RTF, RTFD avec images, HTML) : **↩** colle avec les styles,
+     **⇧↩** (ou ⇧⌘1…9, ou clic droit) colle en texte brut. L’option « Coller le texte avec sa mise en forme »
+     des préférences inverse les deux. Une icône « Aa » signale les éléments mis en forme ; une sélection
+     multiple combine aussi la mise en forme de ses textes.
    - **⌘P** épingle ou désépingle l’élément sélectionné (aussi par clic droit).
    - Sélection multiple : **⇥** sélectionne l’élément et descend (⇧⇥ monte), **⇧↑/⇧↓** étendent la
      sélection, **⌘-clic** et **⇧-clic** à la souris. Un numéro indique l’ordre de sélection.
@@ -82,7 +86,7 @@ l’historique et d’ouvrir les préférences (raccourci, nombre d’éléments
   évincés et « Effacer l’historique » les conserve.
 - L’historique est limité à 500 éléments non épinglés par défaut (de 10 à 5 000). Les textes de plus d’un million de
   caractères et les images de plus de 25 Mo sont ignorés.
-- Données : `~/Library/Application Support/DittoMac/history.json` et le dossier `Images/`.
+- Données : `~/Library/Application Support/DittoMac/history.json`, le dossier `Images/` et le dossier `RichText/` (mise en forme des textes, plafonnée à 10 Mo par élément).
 - `HistoryPanelController` ouvre un `NSPanel` non activant : l’app cible garde le focus. Le collage
   remet l’élément dans le presse-papiers, réactive l’app cible puis envoie ⌘V avec `CGEvent`, ce qui exige Accessibility.
   La touche V est envoyée par position physique, ce qui fonctionne en AZERTY et en QWERTY.

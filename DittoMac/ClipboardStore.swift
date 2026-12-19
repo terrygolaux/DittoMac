@@ -18,6 +18,10 @@ final class ClipboardStore {
     ]
     private static let maxTextLength = 1_000_000
     private static let maxImageBytes = 25 * 1024 * 1024
+    /// Formatted versions kept with a text, in the order they are put back on the pasteboard.
+    /// RTFD carries the pictures embedded in a text, as TextEdit, Notes or Mail copy it.
+    static let richTypes: [NSPasteboard.PasteboardType] = [.rtfd, .rtf, .html]
+    private static let maxRichBytes = 10 * 1024 * 1024
 
     static var defaultDirectory: URL {
         URL.applicationSupportDirectory.appending(path: "DittoMac", directoryHint: .isDirectory)
@@ -36,6 +40,7 @@ final class ClipboardStore {
 
     let directory: URL
     private var imagesDirectory: URL { directory.appending(path: "Images", directoryHint: .isDirectory) }
+    private var richDirectory: URL { directory.appending(path: "RichText", directoryHint: .isDirectory) }
     private var historyFile: URL { directory.appending(path: "history.json") }
     @ObservationIgnored private var lastChangeCount = -1
     @ObservationIgnored private var pollTask: Task<Void, Never>?
@@ -111,7 +116,8 @@ final class ClipboardStore {
         if let string = pasteboard.string(forType: .string),
            !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             guard string.count <= Self.maxTextLength else { return nil }
-            return .text(string, sourceApp: source, sourceBundleID: bundleID)
+            return .text(string, richFile: captureRichText(pasteboard),
+                         sourceApp: source, sourceBundleID: bundleID)
         }
         if let data = pasteboard.data(forType: .png) ?? pasteboard.data(forType: .tiff) {
             return captureImage(data, source: source, bundleID: bundleID)
@@ -139,6 +145,52 @@ final class ClipboardStore {
         }
         return .image(file: name, hash: hash, width: rep.pixelsWide, height: rep.pixelsHigh,
                       sourceApp: source, sourceBundleID: bundleID)
+    }
+
+    /// Saves the formatted versions of the copied text, if any; nil when there are none or too many bytes.
+    private func captureRichText(_ pasteboard: NSPasteboard) -> String? {
+        var versions: [String: Data] = [:]
+        var total = 0
+        for type in Self.richTypes {
+            guard let data = pasteboard.data(forType: type), !data.isEmpty else { continue }
+            total += data.count
+            guard total <= Self.maxRichBytes else {
+                Self.logger.info("Formatting too large, text kept without it")
+                return nil
+            }
+            versions[type.rawValue] = data
+        }
+        guard !versions.isEmpty else { return nil }
+        let name = UUID().uuidString + ".plist"
+        do {
+            try FileManager.default.createDirectory(at: richDirectory, withIntermediateDirectories: true)
+            let data = try PropertyListEncoder().encode(versions)
+            try data.write(to: richDirectory.appending(path: name), options: [.atomic, .completeFileProtection])
+        } catch {
+            Self.logger.error("Rich text write failed: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+        return name
+    }
+
+    private func richURL(for item: ClipItem) -> URL? {
+        item.richFile.map { richDirectory.appending(path: $0) }
+    }
+
+    /// The formatted versions of a text, by pasteboard type; empty when it has none or its file is gone.
+    private func richVersions(of item: ClipItem) -> [NSPasteboard.PasteboardType: Data] {
+        guard item.hasRichText, let url = richURL(for: item), let data = try? Data(contentsOf: url),
+              let versions = try? PropertyListDecoder().decode([String: Data].self, from: data) else { return [:] }
+        return Dictionary(uniqueKeysWithValues: versions.map { (NSPasteboard.PasteboardType($0.key), $0.value) })
+    }
+
+    /// The text with its formatting, read from the richest version available; plain text otherwise.
+    private func attributedText(of item: ClipItem) -> NSAttributedString {
+        let versions = richVersions(of: item)
+        if let data = versions[.rtfd], let text = NSAttributedString(rtfd: data, documentAttributes: nil) { return text }
+        if let data = versions[.rtf], let text = NSAttributedString(rtf: data, documentAttributes: nil) { return text }
+        if let data = versions[.html], let text = NSAttributedString(html: data, documentAttributes: nil) { return text }
+        return NSAttributedString(string: item.text ?? "")
     }
 
     /// Adds entries without touching the pasteboard, for the UI-test mode.
@@ -195,13 +247,18 @@ final class ClipboardStore {
     // MARK: Actions
 
     /// Puts an entry back on the pasteboard and moves it to the top of the history.
+    /// A text keeps its formatting unless `plainText` is set.
     @discardableResult
-    func copy(_ item: ClipItem) -> Bool {
+    func copy(_ item: ClipItem, plainText: Bool = false) -> Bool {
         let pasteboard = NSPasteboard.general
         switch item.kind {
         case .text:
             guard let text = item.text else { return false }
-            pasteboard.clearContents()
+            let versions = plainText ? [:] : richVersions(of: item)
+            let richTypes = Self.richTypes.filter { versions[$0] != nil }
+            // Richest first, as apps list them when copying; the receiving app picks what it reads.
+            pasteboard.declareTypes(richTypes + [.string], owner: nil)
+            for type in richTypes { pasteboard.setData(versions[type], forType: type) }
             pasteboard.setString(text, forType: .string)
         case .files:
             let urls = (item.filePaths ?? []).map { URL(filePath: $0) as NSURL }
@@ -224,12 +281,17 @@ final class ClipboardStore {
     }
 
     /// Puts a combined multi-selection on the pasteboard; the history is left unchanged.
+    /// When `items` hold formatted texts and `plainText` is off, the formatting is combined too.
     @discardableResult
-    func copy(_ content: PasteContent) -> Bool {
+    func copy(_ content: PasteContent, of items: [ClipItem] = [], separator: String = "\n",
+              plainText: Bool = false) -> Bool {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         switch content {
         case .text(let text):
+            if !plainText, items.contains(where: \.hasRichText) {
+                writeCombinedRichText(of: items, separator: separator, to: pasteboard)
+            }
             pasteboard.setString(text, forType: .string)
         case .files(let paths):
             pasteboard.writeObjects(paths.map { URL(filePath: $0) as NSURL })
@@ -237,6 +299,37 @@ final class ClipboardStore {
         // Our own write is not a new capture.
         lastChangeCount = pasteboard.changeCount
         return true
+    }
+
+    /// Writes the RTF (RTFD with pictures) of the entries joined like `ClipItem.combined` joins their text.
+    private func writeCombinedRichText(of items: [ClipItem], separator: String, to pasteboard: NSPasteboard) {
+        let result = NSMutableAttributedString()
+        for item in items {
+            let piece: NSMutableAttributedString
+            switch item.kind {
+            case .text: piece = NSMutableAttributedString(attributedString: attributedText(of: item))
+            case .files: piece = NSMutableAttributedString(string: (item.filePaths ?? []).joined(separator: separator))
+            case .image: continue
+            }
+            // As in the plain version: no blank lines from a trailing newline.
+            while piece.length > 0, piece.string.last?.isNewline == true {
+                piece.deleteCharacters(in: NSRange(location: piece.length - 1, length: 1))
+            }
+            if result.length > 0 {
+                // The separator takes the style of the text it follows.
+                let attributes = result.attributes(at: result.length - 1, effectiveRange: nil)
+                result.append(NSAttributedString(string: separator, attributes: attributes))
+            }
+            result.append(piece)
+        }
+        let range = NSRange(location: 0, length: result.length)
+        if result.containsAttachments(in: range),
+           let rtfd = result.rtfd(from: range, documentAttributes: [:]) {
+            pasteboard.setData(rtfd, forType: .rtfd)
+        }
+        if let rtf = result.rtf(from: range, documentAttributes: [:]) {
+            pasteboard.setData(rtf, forType: .rtf)
+        }
     }
 
     func delete(_ items: [ClipItem]) {
@@ -323,6 +416,7 @@ final class ClipboardStore {
                 return imageURL(for: item).map { FileManager.default.fileExists(atPath: $0.path) } ?? false
             }
             history = ClipboardHistory(items: items, limit: history.limit)
+            removeUnreferencedRichFiles()
         } catch {
             Self.logger.error("History decode failed: \(error.localizedDescription, privacy: .public)")
         }
@@ -346,8 +440,21 @@ final class ClipboardStore {
         }
     }
 
+    /// A crash between writing a formatting file and saving the history leaves the file behind.
+    private func removeUnreferencedRichFiles() {
+        let referenced = Set(history.items.compactMap(\.richFile))
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: richDirectory.path)) ?? []
+        for name in files where !referenced.contains(name) {
+            try? FileManager.default.removeItem(at: richDirectory.appending(path: name))
+        }
+    }
+
     private func deleteFiles(of items: [ClipItem]) {
         for item in items {
+            if let file = item.richFile, let url = richURL(for: item),
+               !history.items.contains(where: { $0.richFile == file }) {
+                try? FileManager.default.removeItem(at: url)
+            }
             guard let file = item.imageFile, let url = imageURL(for: item) else { continue }
             // Another entry never shares a file, but stay safe if one does.
             guard !history.items.contains(where: { $0.imageFile == file }) else { continue }

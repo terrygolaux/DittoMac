@@ -18,6 +18,15 @@ struct PreferencesView: View {
                     get: { model.pasteOnModifierRelease }, set: { model.pasteOnModifierRelease = $0 }
                 ))
                 .help("Comme ⌘⇥ : rappuyer sur la touche du raccourci descend dans l’historique, relâcher les modificateurs colle.")
+                Toggle("Coller le texte avec sa mise en forme", isOn: Binding(
+                    get: { model.pasteRichTextByDefault }, set: { model.pasteRichTextByDefault = $0 }
+                ))
+                .help("Le texte copié depuis une page web, Pages ou Mail garde ses styles (RTF, HTML).")
+                Text(model.pasteRichTextByDefault
+                     ? "↩ garde la mise en forme, ⇧↩ colle en texte brut."
+                     : "↩ colle en texte brut, ⇧↩ garde la mise en forme.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 LabeledContent("Accessibilité") {
                     HStack {
                         Label(model.hasPermission ? "Autorisée" : "Non autorisée",

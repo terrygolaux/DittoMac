@@ -85,6 +85,14 @@ final class HistoryPanelUITests: XCTestCase {
         waitForFooter("Collé : Réunion de lundi à 10 h")
     }
 
+    /// ⇧↩ pastes the other way than the preference, which keeps the formatting by default.
+    func testShiftReturnPastesPlainText() {
+        app.typeText("reunion")
+        waitForRowCount(1)
+        app.typeKey(.return, modifierFlags: .shift)
+        waitForFooter("Collé en texte brut : Réunion de lundi à 10 h")
+    }
+
     func testArrowSelectsNextEntry() {
         app.typeKey(.downArrow, modifierFlags: [])
         app.typeKey(.return, modifierFlags: [])

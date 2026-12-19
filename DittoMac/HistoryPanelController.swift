@@ -163,7 +163,10 @@ final class HistoryPanelController {
                 store: model.store,
                 state: state,
                 onClick: { [weak self] index in self?.click(at: index) },
-                onPaste: { [weak self] item in self?.paste(self?.targets(for: item) ?? []) },
+                pasteRichTextByDefault: model.pasteRichTextByDefault,
+                onPaste: { [weak self] item, alternate in
+                    self?.paste(self?.targets(for: item) ?? [], alternate: alternate)
+                },
                 onTogglePin: { [weak self] item in self?.togglePin(self?.targets(for: item) ?? []) },
                 onDelete: { [weak self] item in self?.delete(self?.targets(for: item) ?? []) }
             )
@@ -289,7 +292,8 @@ final class HistoryPanelController {
         case kVK_PageUp:
             state.selection = max(state.selection - 8, 0)
         case kVK_Return, kVK_ANSI_KeypadEnter:
-            paste(selectedItems(in: items))
+            // ⇧↩ switches between keeping the formatting and plain text.
+            paste(selectedItems(in: items), alternate: flags.contains(.shift))
         case kVK_Delete where flags.contains(.command), kVK_ForwardDelete where flags.contains(.command):
             delete(selectedItems(in: items))
         case kVK_Delete where !isEditingSearch && !flags.contains(.command):
@@ -298,9 +302,9 @@ final class HistoryPanelController {
         case kVK_ANSI_P where flags.contains(.command):
             togglePin(selectedItems(in: items))
         default:
-            // ⌘1…⌘9 paste the matching entry directly, whatever the keyboard layout.
+            // ⌘1…⌘9 paste the matching entry directly, whatever the keyboard layout; ⇧ as with ↩.
             if flags.contains(.command), let digit = Self.digitKeys[Int(event.keyCode)] {
-                if items.indices.contains(digit - 1) { paste([items[digit - 1]]) }
+                if items.indices.contains(digit - 1) { paste([items[digit - 1]], alternate: flags.contains(.shift)) }
                 return true
             }
             return redirectTyping(event, flags: flags)
@@ -371,9 +375,11 @@ final class HistoryPanelController {
         state.selection = min(state.selection, max(0, results.count - 1))
     }
 
-    private func paste(_ items: [ClipItem]) {
+    /// `alternate` (⇧) pastes texts the other way than the preference: plain instead of formatted, or the reverse.
+    private func paste(_ items: [ClipItem], alternate: Bool = false) {
         guard let first = items.first else { return }
-        Diagnostics.panel.notice("Paste requested: \(items.count) item(s), first \(first.kind.rawValue, privacy: .public)")
+        let plainText = alternate == model.pasteRichTextByDefault
+        Diagnostics.panel.notice("Paste requested: \(items.count) item(s), first \(first.kind.rawValue, privacy: .public), plain text: \(plainText)")
         let content = items.count > 1 ? ClipItem.combined(items, separator: model.separatorValue) : nil
         if items.count > 1, content == nil {
             NSSound.beep()
@@ -382,14 +388,17 @@ final class HistoryPanelController {
         }
         // In UI tests, leave the real pasteboard and the frontmost app alone.
         if UITestConfiguration.current != nil {
+            let pasted = plainText ? "Collé en texte brut : " : "Collé : "
             if case .text(let text) = content {
-                state.notice = "Collé : " + text.replacingOccurrences(of: "\n", with: " ⏎ ")
+                state.notice = pasted + text.replacingOccurrences(of: "\n", with: " ⏎ ")
             } else {
-                state.notice = items.count > 1 ? "Collé : \(items.count) éléments" : "Collé : \(first.title)"
+                state.notice = pasted + (items.count > 1 ? "\(items.count) éléments" : first.title)
             }
             return
         }
-        let copied = content.map { model.store.copy($0) } ?? model.store.copy(first)
+        let copied = content.map {
+            model.store.copy($0, of: items, separator: model.separatorValue, plainText: plainText)
+        } ?? model.store.copy(first, plainText: plainText)
         guard copied else {
             NSSound.beep()
             state.notice = "Cet élément n’est plus disponible."

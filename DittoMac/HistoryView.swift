@@ -4,7 +4,9 @@ struct HistoryView: View {
     let store: ClipboardStore
     @Bindable var state: HistoryPanelState
     let onClick: (Int) -> Void
-    let onPaste: (ClipItem) -> Void
+    let pasteRichTextByDefault: Bool
+    /// The flag asks for the other text mode than the preference, as ⇧↩ does.
+    let onPaste: (ClipItem, Bool) -> Void
     let onTogglePin: (ClipItem) -> Void
     let onDelete: (ClipItem) -> Void
     @FocusState private var searchFocused: Bool
@@ -52,16 +54,26 @@ struct HistoryView: View {
                                     .id(item.id)
                                     .accessibilityIdentifier("clipRow")
                                     .contentShape(Rectangle())
-                                    .onTapGesture(count: 2) { onPaste(item) }
+                                    .onTapGesture(count: 2) { onPaste(item, false) }
                                     .simultaneousGesture(TapGesture().onEnded { onClick(index) })
                                     .contextMenu {
                                         if groupAction {
-                                            Button("Coller les \(markedCount) éléments ensemble") { onPaste(item) }
+                                            Button("Coller les \(markedCount) éléments ensemble") { onPaste(item, false) }
+                                            if store.history.items.contains(where: { $0.hasRichText && state.isMarked($0.id) }) {
+                                                Button(pasteRichTextByDefault ? "Coller ensemble en texte brut" : "Coller ensemble avec la mise en forme") {
+                                                    onPaste(item, true)
+                                                }
+                                            }
                                             Button("Épingler ou désépingler les \(markedCount) éléments") { onTogglePin(item) }
                                             Divider()
                                             Button("Supprimer les \(markedCount) éléments", role: .destructive) { onDelete(item) }
                                         } else {
-                                            Button("Coller") { onPaste(item) }
+                                            Button("Coller") { onPaste(item, false) }
+                                            if item.hasRichText {
+                                                Button(pasteRichTextByDefault ? "Coller en texte brut" : "Coller avec la mise en forme") {
+                                                    onPaste(item, true)
+                                                }
+                                            }
                                             Button(item.isPinned ? "Désépingler" : "Épingler") { onTogglePin(item) }
                                             Divider()
                                             Button("Supprimer", role: .destructive) { onDelete(item) }
@@ -163,6 +175,13 @@ private struct ClipRow: View {
                 .foregroundStyle(isSelected ? .white.opacity(0.8) : .secondary)
             }
             Spacer(minLength: 0)
+            if item.hasRichText {
+                Image(systemName: "textformat")
+                    .font(.caption)
+                    .foregroundStyle(isSelected ? .white.opacity(0.8) : .secondary)
+                    .help("Texte avec mise en forme : ⇧↩ pour changer de mode de collage")
+                    .accessibilityLabel("Texte riche")
+            }
             if item.isPinned {
                 Image(systemName: "pin.fill")
                     .font(.caption)

@@ -21,6 +21,10 @@ final class AppModel {
     var pasteOnModifierRelease = UserDefaults.standard.object(forKey: "pasteOnModifierRelease") as? Bool ?? true {
         didSet { UserDefaults.standard.set(pasteOnModifierRelease, forKey: "pasteOnModifierRelease") }
     }
+    /// ↩ keeps the formatting of a text and ⇧↩ pastes it as plain text, or the reverse when off.
+    var pasteRichTextByDefault = UserDefaults.standard.object(forKey: "pasteRichTextByDefault") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(pasteRichTextByDefault, forKey: "pasteRichTextByDefault") }
+    }
     var pasteSeparator = UserDefaults.standard.string(forKey: "pasteSeparator")
         .flatMap(PasteSeparator.init(rawValue:)) ?? .standard {
         didSet { UserDefaults.standard.set(pasteSeparator.rawValue, forKey: "pasteSeparator") }
