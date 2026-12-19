@@ -2,6 +2,7 @@ import AppKit
 import Carbon
 import ServiceManagement
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct PreferencesView: View {
     let model: AppModel
@@ -61,9 +62,10 @@ struct PreferencesView: View {
                 Text("Les éléments épinglés (⌘P dans le panneau) restent en tête, ne comptent pas dans la limite et sont conservés lors de l’effacement.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Text("Les contenus marqués comme confidentiels (mots de passe des gestionnaires comme 1Password) ne sont jamais enregistrés.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            }
+
+            Section("Apps ignorées") {
+                IgnoredAppsPreferences(store: model.store)
             }
 
             Section("Démarrage") {
@@ -113,6 +115,82 @@ private struct SeparatorPreferences: View {
             .replacingOccurrences(of: "\t", with: "⇥")
             .replacingOccurrences(of: "\n", with: "⏎\n")
         return "un" + separator + "deux" + separator + "trois"
+    }
+}
+
+private struct IgnoredAppsPreferences: View {
+    let store: ClipboardStore
+
+    var body: some View {
+        if store.ignoredApps.apps.isEmpty {
+            Text("Aucune app ignorée.").foregroundStyle(.secondary)
+        }
+        ForEach(store.ignoredApps.apps) { app in
+            HStack {
+                Image(nsImage: icon(for: app))
+                    .resizable()
+                    .frame(width: 20, height: 20)
+                Text(app.name)
+                Spacer()
+                Button {
+                    store.ignoredApps.remove(bundleID: app.bundleID)
+                } label: {
+                    Image(systemName: "minus.circle.fill").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .help("Ne plus ignorer \(app.name)")
+                .accessibilityLabel("Ne plus ignorer \(app.name)")
+            }
+            .help(app.bundleID)
+        }
+        HStack {
+            Menu("Ajouter une app ouverte") {
+                ForEach(runningApps) { app in
+                    Button(app.name) { store.ignoredApps.add(app) }
+                }
+            }
+            .fixedSize()
+            Button("Choisir une app…") { chooseApp() }
+            Spacer()
+            Button("Par défaut") { store.ignoredApps = IgnoredAppList() }
+                .disabled(store.ignoredApps == IgnoredAppList())
+        }
+        Text("Rien de ce qui est copié depuis ces apps n’est enregistré. Les contenus marqués comme confidentiels (mots de passe des gestionnaires comme 1Password) sont de toute façon ignorés, quelle que soit l’app.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+    }
+
+    /// Regular apps currently open, except Ditto Mac and those already ignored.
+    private var runningApps: [IgnoredApp] {
+        let apps = NSWorkspace.shared.runningApplications.compactMap { app -> IgnoredApp? in
+            guard app.activationPolicy == .regular, let bundleID = app.bundleIdentifier,
+                  bundleID != Bundle.main.bundleIdentifier,
+                  !store.ignoredApps.contains(bundleID: bundleID) else { return nil }
+            return IgnoredApp(bundleID: bundleID, name: app.localizedName ?? bundleID)
+        }
+        return Set(apps).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    private func icon(for app: IgnoredApp) -> NSImage {
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleID) {
+            return NSWorkspace.shared.icon(forFile: url.path)
+        }
+        return NSWorkspace.shared.icon(for: .applicationBundle)
+    }
+
+    private func chooseApp() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.allowsMultipleSelection = true
+        panel.directoryURL = URL(filePath: "/Applications", directoryHint: .isDirectory)
+        panel.prompt = "Ignorer"
+        guard panel.runModal() == .OK else { return }
+        for url in panel.urls {
+            guard let bundle = Bundle(url: url), let bundleID = bundle.bundleIdentifier else { continue }
+            let name = FileManager.default.displayName(atPath: url.path)
+                .replacingOccurrences(of: ".app", with: "")
+            store.ignoredApps.add(IgnoredApp(bundleID: bundleID, name: name))
+        }
     }
 }
 

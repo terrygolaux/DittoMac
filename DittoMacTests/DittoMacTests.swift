@@ -258,3 +258,36 @@ struct PasteSeparatorTests {
         #expect(ClipItem.combined([.files(["/b"]), .files(["/c"])], separator: ", ") == .files(["/b", "/c"]))
     }
 }
+
+struct IgnoredAppListTests {
+    @Test func defaultListIgnoresKeychainAccess() {
+        let list = IgnoredAppList()
+        #expect(list.contains(bundleID: "com.apple.keychainaccess"))
+        #expect(list.contains(bundleID: "COM.APPLE.KEYCHAINACCESS"))
+        #expect(!list.contains(bundleID: "com.apple.Terminal"))
+        #expect(!list.contains(bundleID: nil))
+    }
+
+    @Test func addingKeepsNamesSortedAndRefusesDuplicates() {
+        var list = IgnoredAppList(apps: [])
+        let added = [
+            list.add(IgnoredApp(bundleID: "com.apple.Terminal", name: "Terminal")),
+            list.add(IgnoredApp(bundleID: "com.googlecode.iterm2", name: "iTerm")),
+            list.add(IgnoredApp(bundleID: "com.apple.terminal", name: "Terminal bis")),
+            list.add(IgnoredApp(bundleID: "", name: "Sans identifiant")),
+        ]
+        #expect(added == [true, true, false, false])
+        #expect(list.apps.map(\.name) == ["iTerm", "Terminal"])
+        list.remove(bundleID: "COM.APPLE.TERMINAL")
+        #expect(list.apps.map(\.bundleID) == ["com.googlecode.iterm2"])
+    }
+
+    @Test func savedListSurvivesReloadEvenWhenEmpty() throws {
+        let defaults = try #require(UserDefaults(suiteName: "IgnoredAppListTests"))
+        defaults.removePersistentDomain(forName: "IgnoredAppListTests")
+        #expect(IgnoredAppList.load(from: defaults) == IgnoredAppList())
+        IgnoredAppList(apps: []).save(to: defaults)
+        #expect(IgnoredAppList.load(from: defaults).apps.isEmpty)
+        defaults.removePersistentDomain(forName: "IgnoredAppListTests")
+    }
+}

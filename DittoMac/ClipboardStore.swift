@@ -29,6 +29,10 @@ final class ClipboardStore {
     var isPaused = UserDefaults.standard.bool(forKey: "isPaused") {
         didSet { UserDefaults.standard.set(isPaused, forKey: "isPaused") }
     }
+    /// Apps whose copies are never recorded, on top of the concealed types.
+    var ignoredApps = IgnoredAppList.load() {
+        didSet { ignoredApps.save() }
+    }
 
     let directory: URL
     private var imagesDirectory: URL { directory.appending(path: "Images", directoryHint: .isDirectory) }
@@ -84,7 +88,14 @@ final class ClipboardStore {
             Self.logger.info("Skipped concealed or transient clipboard content")
             return nil
         }
-        let source = NSWorkspace.shared.frontmostApplication?.localizedName
+        // The pasteboard does not say who wrote it: the frontmost app is the copying one,
+        // as long as the user did not switch apps within the polling interval.
+        let frontmost = NSWorkspace.shared.frontmostApplication
+        guard !ignoredApps.contains(bundleID: frontmost?.bundleIdentifier) else {
+            Self.logger.info("Skipped clipboard content from an ignored app")
+            return nil
+        }
+        let source = frontmost?.localizedName
 
         if let urls = pasteboard.readObjects(forClasses: [NSURL.self],
                                              options: [.urlReadingFileURLsOnly: true]) as? [URL],
