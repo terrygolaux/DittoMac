@@ -86,7 +86,7 @@ l’historique et d’ouvrir les préférences (raccourci, nombre d’éléments
   évincés et « Effacer l’historique » les conserve.
 - L’historique est limité à 500 éléments non épinglés par défaut (de 10 à 5 000). Les textes de plus d’un million de
   caractères et les images de plus de 25 Mo sont ignorés.
-- Données : `~/Library/Application Support/DittoMac/history.json`, le dossier `Images/` et le dossier `RichText/` (mise en forme des textes, plafonnée à 10 Mo par élément).
+- Données : `~/Library/Application Support/DittoMac/history.sqlite` (SQLite, une ligne par élément : une copie n’écrit que ce qui change ; un ancien `history.json` est importé au premier lancement puis supprimé), le dossier `Images/` et le dossier `RichText/` (mise en forme des textes, plafonnée à 10 Mo par élément).
 - `HistoryPanelController` ouvre un `NSPanel` non activant : l’app cible garde le focus. Le collage
   remet l’élément dans le presse-papiers, réactive l’app cible puis envoie ⌘V avec `CGEvent`, ce qui exige Accessibility.
   La touche V est envoyée par position physique, ce qui fonctionne en AZERTY et en QWERTY.

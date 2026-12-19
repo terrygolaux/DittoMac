@@ -41,7 +41,11 @@ final class ClipboardStore {
     let directory: URL
     private var imagesDirectory: URL { directory.appending(path: "Images", directoryHint: .isDirectory) }
     private var richDirectory: URL { directory.appending(path: "RichText", directoryHint: .isDirectory) }
-    private var historyFile: URL { directory.appending(path: "history.json") }
+    private var databaseFile: URL { directory.appending(path: "history.sqlite") }
+    /// Where the history lived before SQLite; imported once, then deleted.
+    private var legacyHistoryFile: URL { directory.appending(path: "history.json") }
+    /// Nil when the database cannot be opened: the history then lives in memory only.
+    @ObservationIgnored private var database: HistoryDatabase?
     @ObservationIgnored private var lastChangeCount = -1
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
@@ -402,23 +406,62 @@ final class ClipboardStore {
 
     // MARK: Persistence
 
-    private struct Archive: Codable {
-        var version = 1
+    private struct LegacyArchive: Decodable {
         var items: [ClipItem]
     }
 
     private func load() {
-        guard let data = try? Data(contentsOf: historyFile) else { return }
         do {
-            let archive = try JSONDecoder().decode(Archive.self, from: data)
-            let items = archive.items.filter { item in
-                guard item.kind == .image else { return true }
-                return imageURL(for: item).map { FileManager.default.fileExists(atPath: $0.path) } ?? false
-            }
-            history = ClipboardHistory(items: items, limit: history.limit)
-            removeUnreferencedRichFiles()
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         } catch {
-            Self.logger.error("History decode failed: \(error.localizedDescription, privacy: .public)")
+            Self.logger.error("History directory creation failed: \(error.localizedDescription, privacy: .public)")
+        }
+        var items: [ClipItem]
+        (database, items) = openDatabase()
+        if items.isEmpty, let legacy = loadLegacyHistory() {
+            items = legacy
+        }
+        items = items.filter { item in
+            guard item.kind == .image else { return true }
+            return imageURL(for: item).map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        }
+        history = ClipboardHistory(items: items, limit: history.limit)
+        removeUnreferencedRichFiles()
+        // Writes the imported history, and drops entries whose image is gone or beyond the limit.
+        save()
+        if FileManager.default.fileExists(atPath: legacyHistoryFile.path), database?.isEmpty == false {
+            try? FileManager.default.removeItem(at: legacyHistoryFile)
+        }
+    }
+
+    /// Opens the database; one that cannot be read is moved aside and a new one is started.
+    private func openDatabase() -> (HistoryDatabase?, [ClipItem]) {
+        do {
+            let database = try HistoryDatabase(url: databaseFile)
+            return (database, try database.load())
+        } catch {
+            Self.logger.error("History database unreadable: \(String(describing: error), privacy: .public)")
+        }
+        let aside = directory.appending(path: "history-\(Int(Date().timeIntervalSince1970)).sqlite.broken")
+        try? FileManager.default.moveItem(at: databaseFile, to: aside)
+        for suffix in ["-wal", "-shm"] {
+            try? FileManager.default.removeItem(at: directory.appending(path: "history.sqlite" + suffix))
+        }
+        do {
+            return (try HistoryDatabase(url: databaseFile), [])
+        } catch {
+            Self.logger.error("History database creation failed: \(String(describing: error), privacy: .public)")
+            return (nil, [])
+        }
+    }
+
+    private func loadLegacyHistory() -> [ClipItem]? {
+        guard let data = try? Data(contentsOf: legacyHistoryFile) else { return nil }
+        do {
+            return try JSONDecoder().decode(LegacyArchive.self, from: data).items
+        } catch {
+            Self.logger.error("Legacy history decode failed: \(error.localizedDescription, privacy: .public)")
+            return nil
         }
     }
 
@@ -430,13 +473,13 @@ final class ClipboardStore {
         }
     }
 
+    /// Writes only the entries that changed since the last save.
     func save() {
+        guard let database else { return }
         do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let data = try JSONEncoder().encode(Archive(items: history.items))
-            try data.write(to: historyFile, options: [.atomic, .completeFileProtection])
+            try database.sync(history.items)
         } catch {
-            Self.logger.error("History save failed: \(error.localizedDescription, privacy: .public)")
+            Self.logger.error("History save failed: \(String(describing: error), privacy: .public)")
         }
     }
 

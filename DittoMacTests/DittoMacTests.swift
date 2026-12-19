@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import SQLite3
 
 struct ClipboardHistoryTests {
     @Test func newestEntryComesFirst() {
@@ -359,5 +360,88 @@ struct IgnoredAppListTests {
         IgnoredAppList(apps: []).save(to: defaults)
         #expect(IgnoredAppList.load(from: defaults).apps.isEmpty)
         defaults.removePersistentDomain(forName: "IgnoredAppListTests")
+    }
+}
+
+struct HistoryDatabaseTests {
+    private func temporaryURL() -> URL {
+        FileManager.default.temporaryDirectory.appending(path: "HistoryDatabaseTests-\(UUID().uuidString).sqlite")
+    }
+
+    private func remove(_ url: URL) {
+        for suffix in ["", "-wal", "-shm"] {
+            try? FileManager.default.removeItem(atPath: url.path + suffix)
+        }
+    }
+
+    @Test func savedHistoryReadsBackInOrder() throws {
+        let url = temporaryURL()
+        defer { remove(url) }
+        var history = ClipboardHistory()
+        history.add(.text("un", richFile: "a.plist", sourceApp: "Notes", sourceBundleID: "com.apple.Notes"))
+        history.add(.files(["/tmp/x"]))
+        history.add(.image(file: "i.png", hash: "h", width: 3, height: 4))
+        history.setPinned(true, id: history.items[2].id)
+        try HistoryDatabase(url: url).sync(history.items)
+        #expect(try HistoryDatabase(url: url).load() == history.items)
+    }
+
+    @Test func syncWritesOnlyWhatChanged() throws {
+        let url = temporaryURL()
+        defer { remove(url) }
+        let database = try HistoryDatabase(url: url)
+        var history = ClipboardHistory(limit: 5000)
+        for index in 0..<5000 { history.add(.text("élément \(index)")) }
+        #expect(try database.sync(history.items) == 5000)
+        #expect(try database.sync(history.items) == 0)
+
+        history.add(.text("nouveau"))
+        #expect(try database.sync(history.items) == 2) // the new entry, and the oldest pushed out
+
+        history.promote(id: history.items[2500].id)
+        #expect(try database.sync(history.items) == 1)
+
+        history.setPinned(true, id: history.items[10].id)
+        #expect(try database.sync(history.items) == 1)
+
+        history.remove(id: history.items[42].id)
+        #expect(try database.sync(history.items) == 1)
+
+        #expect(try HistoryDatabase(url: url).load() == history.items)
+    }
+
+    @Test func reopenedDatabaseKeepsSyncingIncrementally() throws {
+        let url = temporaryURL()
+        defer { remove(url) }
+        var history = ClipboardHistory()
+        for index in 0..<10 { history.add(.text("\(index)")) }
+        try HistoryDatabase(url: url).sync(history.items)
+
+        let reopened = try HistoryDatabase(url: url)
+        #expect(try reopened.load() == history.items)
+        history.promote(id: history.items[9].id)
+        #expect(try reopened.sync(history.items) == 1)
+        #expect(try HistoryDatabase(url: url).load() == history.items)
+    }
+
+    @Test func unreadableRowsAreDropped() throws {
+        let url = temporaryURL()
+        defer { remove(url) }
+        var history = ClipboardHistory()
+        history.add(.text("gardé"))
+        try HistoryDatabase(url: url).sync(history.items)
+        var db: OpaquePointer?
+        sqlite3_open(url.path, &db)
+        sqlite3_exec(db, "INSERT INTO items VALUES ('\(UUID().uuidString)', 99, x'00')", nil, nil, nil)
+        sqlite3_close(db)
+
+        #expect(try HistoryDatabase(url: url).load() == history.items)
+        sqlite3_open(url.path, &db)
+        var statement: OpaquePointer?
+        sqlite3_prepare_v2(db, "SELECT count(*) FROM items", -1, &statement, nil)
+        sqlite3_step(statement)
+        #expect(sqlite3_column_int(statement, 0) == 1)
+        sqlite3_finalize(statement)
+        sqlite3_close(db)
     }
 }
