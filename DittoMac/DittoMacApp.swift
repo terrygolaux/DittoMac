@@ -32,6 +32,7 @@ struct DittoMac: App {
 
 private struct MenuContent: View {
     let model: AppModel
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         Button("Afficher l’historique (\(model.shortcut.label))") { model.showHistory() }
@@ -43,8 +44,13 @@ private struct MenuContent: View {
         Button("Effacer l’historique…") { model.confirmClear() }
             .disabled(model.store.history.items.count == model.store.history.pinnedCount)
         Divider()
-        SettingsLink { Text("Préférences…") }
-            .keyboardShortcut(",")
+        Button("Préférences…") {
+            // Agent app (LSUIElement): SettingsLink opens the window without
+            // activating the app, which leaves it behind the frontmost app.
+            NSApplication.shared.activate()
+            openSettings()
+        }
+        .keyboardShortcut(",")
         Button("Quitter Ditto Mac") { NSApplication.shared.terminate(nil) }
             .keyboardShortcut("q")
     }
