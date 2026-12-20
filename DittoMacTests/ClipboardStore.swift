@@ -1,0 +1,1 @@
+../DittoMac/ClipboardStore.swift

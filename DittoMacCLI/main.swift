@@ -5,12 +5,20 @@ signal(SIGPIPE, SIG_DFL)
 
 let directory = URL.applicationSupportDirectory.appending(path: "DittoMac", directoryHint: .isDirectory)
 
-func history() throws -> [ClipItem] {
+/// Never creates the key: that is the app's job.
+func cipher() throws -> HistoryCipher {
+    guard let key = try HistoryKeySource.keychain.read() else {
+        throw CLI.Failure(description: "no key in the keychain: open Ditto Mac once")
+    }
+    return HistoryCipher(key: key)
+}
+
+func history(_ cipher: HistoryCipher) throws -> [ClipItem] {
     let database = directory.appending(path: "history.sqlite")
     guard FileManager.default.fileExists(atPath: database.path) else {
         throw CLI.Failure(description: "no history yet at \(database.path)")
     }
-    return CLI.ordered(try HistoryDatabase.readItems(at: database))
+    return CLI.ordered(try HistoryDatabase.readItems(at: database, cipher: cipher))
 }
 
 func write(_ text: String, to handle: FileHandle = .standardOutput) {
@@ -21,9 +29,15 @@ do {
     let arguments = Array(CommandLine.arguments.dropFirst())
     switch arguments.first {
     case "list" where arguments.count == 1:
-        write(CLI.list(try history()))
+        write(CLI.list(try history(cipher())))
     case "get" where arguments.count == 2:
-        write(try CLI.content(number: arguments[1], in: history(), directory: directory))
+        let cipher = try cipher()
+        let items = try history(cipher)
+        let content = try CLI.content(number: arguments[1], in: items, directory: directory, cipher: cipher)
+        if content.starts(with: [0x89, 0x50, 0x4E, 0x47]), isatty(STDOUT_FILENO) != 0 {
+            throw CLI.Failure(description: "entry \(arguments[1]) is an image: redirect it, as in `> image.png`")
+        }
+        FileHandle.standardOutput.write(content)
     default:
         write(CLI.usage, to: .standardError)
         exit(64)

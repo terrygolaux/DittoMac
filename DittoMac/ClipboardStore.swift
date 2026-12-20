@@ -39,6 +39,10 @@ final class ClipboardStore {
     }
 
     let directory: URL
+    /// Set when the history cannot be saved; what is copied is then kept in memory only.
+    private(set) var persistenceProblem: String?
+    /// Nil when the key cannot be had: nothing is then written to disk.
+    @ObservationIgnored private var cipher: HistoryCipher?
     private var imagesDirectory: URL { directory.appending(path: "Images", directoryHint: .isDirectory) }
     private var richDirectory: URL { directory.appending(path: "RichText", directoryHint: .isDirectory) }
     private var databaseFile: URL { directory.appending(path: "history.sqlite") }
@@ -61,11 +65,11 @@ final class ClipboardStore {
     @ObservationIgnored private var foldedAppNames: [String: [UInt32]] = [:]
     @ObservationIgnored private var lastSearch: (query: String, revision: Int, results: [ClipItem])?
 
-    init(directory: URL? = nil) {
+    init(directory: URL? = nil, keys: HistoryKeySource = .keychain) {
         self.directory = directory ?? Self.defaultDirectory
         let limit = UserDefaults.standard.object(forKey: "historyLimit") as? Int ?? ClipboardHistory.defaultLimit
         history = ClipboardHistory(limit: limit)
-        load()
+        load(keys: keys)
     }
 
     isolated deinit {
@@ -139,10 +143,11 @@ final class ClipboardStore {
             return .image(file: nil, hash: hash, width: rep.pixelsWide, height: rep.pixelsHigh,
                           sourceApp: source, sourceBundleID: bundleID)
         }
+        guard let cipher else { return nil }
         let name = UUID().uuidString + ".png"
         do {
             try FileManager.default.createDirectory(at: imagesDirectory, withIntermediateDirectories: true)
-            try png.write(to: imagesDirectory.appending(path: name), options: .atomic)
+            try cipher.write(png, to: imagesDirectory.appending(path: name))
         } catch {
             Self.logger.error("Image write failed: \(error.localizedDescription, privacy: .public)")
             return nil
@@ -164,12 +169,12 @@ final class ClipboardStore {
             }
             versions[type.rawValue] = data
         }
-        guard !versions.isEmpty else { return nil }
+        guard !versions.isEmpty, let cipher else { return nil }
         let name = UUID().uuidString + ".plist"
         do {
             try FileManager.default.createDirectory(at: richDirectory, withIntermediateDirectories: true)
             let data = try PropertyListEncoder().encode(versions)
-            try data.write(to: richDirectory.appending(path: name), options: [.atomic, .completeFileProtection])
+            try cipher.write(data, to: richDirectory.appending(path: name))
         } catch {
             Self.logger.error("Rich text write failed: \(error.localizedDescription, privacy: .public)")
             return nil
@@ -183,7 +188,7 @@ final class ClipboardStore {
 
     /// The formatted versions of a text, by pasteboard type; empty when it has none or its file is gone.
     private func richVersions(of item: ClipItem) -> [NSPasteboard.PasteboardType: Data] {
-        guard item.hasRichText, let url = richURL(for: item), let data = try? Data(contentsOf: url),
+        guard item.hasRichText, let url = richURL(for: item), let data = try? cipher?.read(url),
               let versions = try? PropertyListDecoder().decode([String: Data].self, from: data) else { return [:] }
         return Dictionary(uniqueKeysWithValues: versions.map { (NSPasteboard.PasteboardType($0.key), $0.value) })
     }
@@ -272,7 +277,7 @@ final class ClipboardStore {
             pasteboard.clearContents()
             pasteboard.writeObjects(urls)
         case .image:
-            guard let url = imageURL(for: item), let data = try? Data(contentsOf: url) else { return false }
+            guard let data = imageData(for: item) else { return false }
             pasteboard.clearContents()
             pasteboard.setData(data, forType: .png)
             if let tiff = NSImage(data: data)?.tiffRepresentation {
@@ -390,10 +395,16 @@ final class ClipboardStore {
         item.imageFile.map { imagesDirectory.appending(path: $0) }
     }
 
+    /// The decrypted PNG of an image entry.
+    func imageData(for item: ClipItem) -> Data? {
+        guard let url = imageURL(for: item) else { return nil }
+        return try? cipher?.read(url)
+    }
+
     func thumbnail(for item: ClipItem) -> NSImage? {
         guard let file = item.imageFile else { return nil }
         if let cached = thumbnails.object(forKey: file as NSString) { return cached }
-        guard let url = imageURL(for: item), let image = NSImage(contentsOf: url) else { return nil }
+        guard let data = imageData(for: item), let image = NSImage(data: data) else { return nil }
         thumbnails.setObject(image, forKey: file as NSString)
         return image
     }
@@ -418,14 +429,24 @@ final class ClipboardStore {
         var items: [ClipItem]
     }
 
-    private func load() {
+    private func load(keys: HistoryKeySource) {
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         } catch {
             Self.logger.error("History directory creation failed: \(error.localizedDescription, privacy: .public)")
         }
+        // Without the database nothing on disk is touched: its files are not known to be unused.
         var items: [ClipItem]
-        (database, items) = openDatabase()
+        do {
+            (database, items) = try openDatabase(keys: keys)
+        } catch {
+            Self.logger.error("History unavailable: \(String(describing: error), privacy: .public)")
+            persistenceProblem = error is HistoryKeySource.Failure
+                ? "Historique non enregistré : clé du Trousseau inaccessible"
+                : "Historique non enregistré : base inaccessible"
+            return
+        }
+        encryptPlainFiles()
         if items.isEmpty, let legacy = loadLegacyHistory() {
             items = legacy
         }
@@ -442,24 +463,57 @@ final class ClipboardStore {
         }
     }
 
-    /// Opens the database; one that cannot be read is moved aside and a new one is started.
-    private func openDatabase() -> (HistoryDatabase?, [ClipItem]) {
+    /// Opens the database with the key, made on first use. A history that can never be read
+    /// again (damaged, or its key is gone) is moved aside and a new one is started.
+    private func openDatabase(keys: HistoryKeySource) throws -> (HistoryDatabase, [ClipItem]) {
+        let key: SymmetricKey
+        if let existing = try keys.read() {
+            key = existing
+        } else {
+            if HistoryDatabase.isEncrypted(at: databaseFile) {
+                Self.logger.error("The key of the history is gone")
+                try moveHistoryAside()
+            }
+            key = try keys.create()
+        }
+        let cipher = HistoryCipher(key: key)
+        self.cipher = cipher
         do {
-            let database = try HistoryDatabase(url: databaseFile)
+            let database = try HistoryDatabase(url: databaseFile, cipher: cipher)
             return (database, try database.load())
-        } catch {
-            Self.logger.error("History database unreadable: \(String(describing: error), privacy: .public)")
+        } catch let failure as HistoryDatabase.Failure where failure.isUnreadable {
+            Self.logger.error("History database unreadable: \(failure.description, privacy: .public)")
+            try moveHistoryAside()
+            return (try HistoryDatabase(url: databaseFile, cipher: cipher), [])
         }
-        let aside = directory.appending(path: "history-\(Int(Date().timeIntervalSince1970)).sqlite.broken")
-        try? FileManager.default.moveItem(at: databaseFile, to: aside)
-        for suffix in ["-wal", "-shm"] {
-            try? FileManager.default.removeItem(at: directory.appending(path: "history.sqlite" + suffix))
+    }
+
+    /// Keeps the database and the files it refers to together, in a folder of their own.
+    private func moveHistoryAside() throws {
+        let manager = FileManager.default
+        let aside = directory.appending(path: "unreadable-\(Int(Date().timeIntervalSince1970))",
+                                        directoryHint: .isDirectory)
+        try manager.createDirectory(at: aside, withIntermediateDirectories: true)
+        for name in ["history.sqlite", "history.sqlite-wal", "history.sqlite-shm", "Images", "RichText"] {
+            let url = directory.appending(path: name)
+            if manager.fileExists(atPath: url.path) {
+                try manager.moveItem(at: url, to: aside.appending(path: name))
+            }
         }
-        do {
-            return (try HistoryDatabase(url: databaseFile), [])
-        } catch {
-            Self.logger.error("History database creation failed: \(String(describing: error), privacy: .public)")
-            return (nil, [])
+    }
+
+    /// Encrypts the images and formatting written before encryption; done once per file.
+    private func encryptPlainFiles() {
+        guard let cipher else { return }
+        for folder in [imagesDirectory, richDirectory] {
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            for name in names where !name.hasPrefix(".") {
+                do {
+                    try cipher.encryptInPlace(folder.appending(path: name))
+                } catch {
+                    Self.logger.error("File encryption failed: \(error.localizedDescription, privacy: .public)")
+                }
+            }
         }
     }
 

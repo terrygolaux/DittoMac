@@ -1,4 +1,6 @@
+import CryptoKit
 import Foundation
+import Security
 import Testing
 import SQLite3
 
@@ -399,6 +401,8 @@ struct IgnoredAppListTests {
 }
 
 struct HistoryDatabaseTests {
+    private let cipher = HistoryCipher(key: SymmetricKey(size: .bits256))
+
     private func temporaryURL() -> URL {
         FileManager.default.temporaryDirectory.appending(path: "HistoryDatabaseTests-\(UUID().uuidString).sqlite")
     }
@@ -417,14 +421,14 @@ struct HistoryDatabaseTests {
         history.add(.files(["/tmp/x"]))
         history.add(.image(file: "i.png", hash: "h", width: 3, height: 4))
         history.setPinned(true, id: history.items[2].id)
-        try HistoryDatabase(url: url).sync(history.items)
-        #expect(try HistoryDatabase(url: url).load() == history.items)
+        try HistoryDatabase(url: url, cipher: cipher).sync(history.items)
+        #expect(try HistoryDatabase(url: url, cipher: cipher).load() == history.items)
     }
 
     @Test func syncWritesOnlyWhatChanged() throws {
         let url = temporaryURL()
         defer { remove(url) }
-        let database = try HistoryDatabase(url: url)
+        let database = try HistoryDatabase(url: url, cipher: cipher)
         var history = ClipboardHistory(limit: 5000)
         for index in 0..<5000 { history.add(.text("élément \(index)")) }
         #expect(try database.sync(history.items) == 5000)
@@ -446,7 +450,7 @@ struct HistoryDatabaseTests {
         history.recordPaste(ids: [history.items[100].id])
         #expect(try database.sync(history.items) == 1)
 
-        #expect(try HistoryDatabase(url: url).load() == history.items)
+        #expect(try HistoryDatabase(url: url, cipher: cipher).load() == history.items)
     }
 
     @Test func reopenedDatabaseKeepsSyncingIncrementally() throws {
@@ -454,13 +458,13 @@ struct HistoryDatabaseTests {
         defer { remove(url) }
         var history = ClipboardHistory()
         for index in 0..<10 { history.add(.text("\(index)")) }
-        try HistoryDatabase(url: url).sync(history.items)
+        try HistoryDatabase(url: url, cipher: cipher).sync(history.items)
 
-        let reopened = try HistoryDatabase(url: url)
+        let reopened = try HistoryDatabase(url: url, cipher: cipher)
         #expect(try reopened.load() == history.items)
         history.promote(id: history.items[9].id)
         #expect(try reopened.sync(history.items) == 1)
-        #expect(try HistoryDatabase(url: url).load() == history.items)
+        #expect(try HistoryDatabase(url: url, cipher: cipher).load() == history.items)
     }
 
     @Test func unreadableRowsAreDropped() throws {
@@ -468,16 +472,16 @@ struct HistoryDatabaseTests {
         defer { remove(url) }
         var history = ClipboardHistory()
         history.add(.text("gardé"))
-        try HistoryDatabase(url: url).sync(history.items)
+        try HistoryDatabase(url: url, cipher: cipher).sync(history.items)
         var db: OpaquePointer?
         sqlite3_open(url.path, &db)
-        sqlite3_exec(db, "INSERT INTO items VALUES ('\(UUID().uuidString)', 99, x'00')", nil, nil, nil)
+        sqlite3_exec(db, "INSERT INTO entries VALUES ('\(UUID().uuidString)', 99, x'00')", nil, nil, nil)
         sqlite3_close(db)
 
-        #expect(try HistoryDatabase(url: url).load() == history.items)
+        #expect(try HistoryDatabase(url: url, cipher: cipher).load() == history.items)
         sqlite3_open(url.path, &db)
         var statement: OpaquePointer?
-        sqlite3_prepare_v2(db, "SELECT count(*) FROM items", -1, &statement, nil)
+        sqlite3_prepare_v2(db, "SELECT count(*) FROM entries", -1, &statement, nil)
         sqlite3_step(statement)
         #expect(sqlite3_column_int(statement, 0) == 1)
         sqlite3_finalize(statement)
@@ -486,6 +490,8 @@ struct HistoryDatabaseTests {
 }
 
 struct CLITests {
+    private let cipher = HistoryCipher(key: SymmetricKey(size: .bits256))
+
     @Test func listNumbersPinnedEntriesFirstOnOneLineEach() {
         var history = ClipboardHistory()
         history.add(.text("un"))
@@ -497,12 +503,19 @@ struct CLITests {
 
     @Test func getReturnsTheContentAsItIs() throws {
         let items = [ClipItem.text("a\nb"), .files(["/tmp/x", "/tmp/y"]), .image(file: "i.png", hash: "h", width: 1, height: 1)]
-        let directory = URL(filePath: "/data", directoryHint: .isDirectory)
-        #expect(try CLI.content(number: "1", in: items, directory: directory) == "a\nb")
-        #expect(try CLI.content(number: "2", in: items, directory: directory) == "/tmp/x\n/tmp/y\n")
-        #expect(try CLI.content(number: "3", in: items, directory: directory) == "/data/Images/i.png\n")
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let images = directory.appending(path: "Images")
+        try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try cipher.write(Data("png".utf8), to: images.appending(path: "i.png"))
+        func content(_ number: String) throws -> String {
+            String(decoding: try CLI.content(number: number, in: items, directory: directory, cipher: cipher), as: UTF8.self)
+        }
+        #expect(try content("1") == "a\nb")
+        #expect(try content("2") == "/tmp/x\n/tmp/y\n")
+        #expect(try content("3") == "png")
         for wrong in ["0", "4", "x"] {
-            #expect(throws: CLI.Failure.self) { try CLI.content(number: wrong, in: items, directory: directory) }
+            #expect(throws: CLI.Failure.self) { try content(wrong) }
         }
     }
 
@@ -511,23 +524,122 @@ struct CLITests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appending(path: "history.sqlite")
-        #expect(throws: (any Error).self) { try HistoryDatabase.readItems(at: url) }
+        #expect(throws: (any Error).self) { try HistoryDatabase.readItems(at: url, cipher: cipher) }
         #expect(!FileManager.default.fileExists(atPath: url.path))
 
         // Closed cleanly, as after the app quits: no -wal file is left.
-        do { try HistoryDatabase(url: url).sync([.text("deux"), .text("un")]) }
-        #expect(try HistoryDatabase.readItems(at: url).map(\.text) == ["deux", "un"])
+        do { try HistoryDatabase(url: url, cipher: cipher).sync([.text("deux"), .text("un")]) }
+        #expect(try HistoryDatabase.readItems(at: url, cipher: cipher).map(\.text) == ["deux", "un"])
 
         var connection: OpaquePointer?
         sqlite3_open(url.path, &connection)
-        sqlite3_exec(connection, "INSERT INTO items VALUES ('broken', 99, X'00')", nil, nil, nil)
-        #expect(try HistoryDatabase.readItems(at: url).map(\.text) == ["deux", "un"])
+        sqlite3_exec(connection, "INSERT INTO entries VALUES ('broken', 99, X'00')", nil, nil, nil)
+        #expect(try HistoryDatabase.readItems(at: url, cipher: cipher).map(\.text) == ["deux", "un"])
         // The unreadable row is still there.
         var statement: OpaquePointer?
-        sqlite3_prepare_v2(connection, "SELECT COUNT(*) FROM items", -1, &statement, nil)
+        sqlite3_prepare_v2(connection, "SELECT COUNT(*) FROM entries", -1, &statement, nil)
         sqlite3_step(statement)
         #expect(sqlite3_column_int(statement, 0) == 3)
         sqlite3_finalize(statement)
         sqlite3_close(connection)
+    }
+}
+
+@MainActor
+struct HistoryEncryptionTests {
+    private let directory = FileManager.default.temporaryDirectory.appending(path: "HistoryEncryption-\(UUID().uuidString)")
+    private let key = SymmetricKey(size: .bits256)
+    private let secret = "mot-de-passe-très-secret"
+
+    private var database: URL { directory.appending(path: "history.sqlite") }
+
+    /// Everything on disk, to look for plain text in.
+    private func bytesOnDisk() throws -> Data {
+        let files = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [.isRegularFileKey])
+        var bytes = Data()
+        while let url = files?.nextObject() as? URL {
+            if try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true {
+                bytes += try Data(contentsOf: url)
+            }
+        }
+        return bytes
+    }
+
+    /// A history as the previous version left it: plain rows, one of them deleted, and plain files.
+    private func writePlainHistory() throws -> [ClipItem] {
+        for folder in ["Images", "RichText"] {
+            try FileManager.default.createDirectory(at: directory.appending(path: folder), withIntermediateDirectories: true)
+        }
+        try Data("\(secret) image".utf8).write(to: directory.appending(path: "Images/i.png"))
+        try Data("\(secret) rtf".utf8).write(to: directory.appending(path: "RichText/a.plist"))
+        let items = [ClipItem.image(file: "i.png", hash: "h", width: 1, height: 1),
+                     .text(secret, richFile: "a.plist")]
+        var db: OpaquePointer?
+        sqlite3_open(database.path, &db)
+        defer { sqlite3_close(db) }
+        var sql = """
+            PRAGMA journal_mode = WAL;
+            CREATE TABLE items (id TEXT PRIMARY KEY NOT NULL, seq INTEGER NOT NULL, data BLOB NOT NULL) WITHOUT ROWID;
+            CREATE INDEX items_seq ON items (seq);
+            PRAGMA user_version = 1;
+            """
+        for (offset, item) in (items + [.text("\(secret) effacé")]).enumerated() {
+            let hex = try JSONEncoder().encode(item).map { String(format: "%02x", $0) }.joined()
+            sql += "INSERT INTO items VALUES ('\(item.id.uuidString)', \(10 - offset), X'\(hex)');"
+        }
+        sql += "DELETE FROM items WHERE seq = 8;"
+        #expect(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+        return items
+    }
+
+    @Test func plainHistoryIsEncryptedAndLeavesNoPlainText() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let items = try writePlainHistory()
+        #expect(try bytesOnDisk().range(of: Data(secret.utf8)) != nil)
+
+        let store = ClipboardStore(directory: directory, keys: .fixed(key))
+        #expect(store.persistenceProblem == nil)
+        #expect(store.history.items == items)
+        #expect(store.imageData(for: items[0]) == Data("\(secret) image".utf8))
+        #expect(try bytesOnDisk().range(of: Data(secret.utf8)) == nil)
+        // And it reads back on the next launch.
+        #expect(ClipboardStore(directory: directory, keys: .fixed(key)).history.items == items)
+    }
+
+    @Test func unavailableKeyLeavesEverythingAsItWas() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        _ = try writePlainHistory()
+        let before = try bytesOnDisk()
+        let denied = HistoryKeySource(read: { throw HistoryKeySource.Failure(status: errSecAuthFailed) },
+                                      create: { Issue.record("must not create a key"); return key })
+        let store = ClipboardStore(directory: directory, keys: denied)
+        #expect(store.persistenceProblem != nil)
+        #expect(store.history.items.isEmpty)
+        #expect(try bytesOnDisk() == before)
+    }
+
+    @Test(arguments: [true, false])
+    func historyWithoutItsKeyIsMovedAside(keyIsGone: Bool) throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        _ = try writePlainHistory()
+        _ = ClipboardStore(directory: directory, keys: .fixed(key))
+        let other = SymmetricKey(size: .bits256)
+        // Either no key is left in the keychain, or another one is.
+        let keys = keyIsGone ? HistoryKeySource(read: { nil }, create: { other }) : .fixed(other)
+        let store = ClipboardStore(directory: directory, keys: keys)
+        #expect(store.persistenceProblem == nil)
+        #expect(store.history.items.isEmpty)
+        let aside = try #require(try FileManager.default.contentsOfDirectory(atPath: directory.path)
+            .first { $0.hasPrefix("unreadable-") })
+        for path in ["history.sqlite", "Images/i.png", "RichText/a.plist"] {
+            #expect(FileManager.default.fileExists(atPath: directory.appending(path: aside).appending(path: path).path))
+        }
+    }
+
+    @Test func sealedDataOpensOnlyWithItsContext() throws {
+        let cipher = HistoryCipher(key: key)
+        let sealed = try cipher.seal(Data(secret.utf8), context: "a")
+        #expect(try cipher.open(sealed, context: "a") == Data(secret.utf8))
+        #expect(throws: (any Error).self) { try cipher.open(sealed, context: "b") }
     }
 }

@@ -73,14 +73,20 @@ dittomac list | fzf | cut -f1 | xargs dittomac get # choisir dans fzf
 
 Les numéros suivent l’ordre du panneau (épinglés d’abord, puis du plus récent au plus ancien) : une nouvelle
 copie les décale. `get` écrit un texte tel quel, sans mise en forme ; pour des fichiers, leurs chemins ;
-pour une image, le chemin du PNG.
+pour une image, le PNG déchiffré, à rediriger (`dittomac get 3 > image.png`).
 
-Pour l’installer dans `~/.local/bin` (à mettre dans le `PATH`) :
+La première fois, macOS demande si `dittomac` peut utiliser la clé « Ditto Mac — clé de l’historique »
+du Trousseau : « Toujours autoriser » évite la question ensuite. Tout programme lancé sous votre compte
+peut alors lire l’historique en appelant `dittomac`.
+
+Pour installer l’app dans `/Applications` et `dittomac` dans `~/.local/bin` (à mettre dans le `PATH`),
+à partir de la même compilation Release, et à relancer après chaque mise à jour :
 
 ```sh
-xcodebuild -project DittoMac.xcodeproj -scheme DittoMac -configuration Release -destination 'platform=macOS' -derivedDataPath DerivedData build
-mkdir -p ~/.local/bin && cp DerivedData/Build/Products/Release/dittomac ~/.local/bin/
+Scripts/install.sh
 ```
+
+Le script quitte Ditto Mac s’il tourne, remplace l’app et l’outil, puis relance l’app installée.
 
 ## Fonctionnement
 
@@ -111,6 +117,13 @@ mkdir -p ~/.local/bin && cp DerivedData/Build/Products/Release/dittomac ~/.local
 - L’historique est limité à 500 éléments non épinglés par défaut (de 10 à 5 000). Les textes de plus d’un million de
   caractères et les images de plus de 25 Mo sont ignorés.
 - Données : `~/Library/Application Support/DittoMac/history.sqlite` (SQLite, une ligne par élément : une copie n’écrit que ce qui change ; un ancien `history.json` est importé au premier lancement puis supprimé), le dossier `Images/` et le dossier `RichText/` (mise en forme des textes, plafonnée à 10 Mo par élément).
+- Le contenu de ces fichiers est chiffré en AES-GCM (CryptoKit) avec une clé de 256 bits, créée au premier
+  lancement dans le Trousseau de session. Restent visibles : le nombre d’éléments, leur ordre et la taille
+  des données. Un historique d’avant le chiffrement est chiffré au premier lancement ; les anciennes
+  versions de l’app ne savent plus le lire.
+  Si la clé est inaccessible (accès refusé, Trousseau verrouillé), rien n’est lu ni écrit et le menu le
+  signale. Si elle a disparu, l’ancien historique est mis de côté dans un dossier `unreadable-…` et un
+  nouveau commence.
 - `HistoryPanelController` ouvre un `NSPanel` non activant : l’app cible garde le focus. Le collage
   remet l’élément dans le presse-papiers, réactive l’app cible puis envoie ⌘V avec `CGEvent`, ce qui exige Accessibility.
   La touche V est envoyée par position physique, ce qui fonctionne en AZERTY et en QWERTY.

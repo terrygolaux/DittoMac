@@ -28,20 +28,21 @@ enum CLI {
         }.joined()
     }
 
-    /// A text exactly as copied; the paths of files, or of the PNG of an image, one per line.
-    static func content(number: String, in items: [ClipItem], directory: URL) throws -> String {
+    /// A text exactly as copied; the paths of files, one per line; the PNG of an image, decrypted.
+    static func content(number: String, in items: [ClipItem], directory: URL,
+                        cipher: HistoryCipher) throws -> Data {
         guard let number = Int(number), number >= 1, number <= items.count else {
             throw Failure(description: "no entry \(number) (the history has \(items.count))")
         }
         let item = items[number - 1]
         switch item.kind {
         case .text:
-            return item.text ?? ""
+            return Data((item.text ?? "").utf8)
         case .files:
-            return (item.filePaths ?? []).map { $0 + "\n" }.joined()
+            return Data((item.filePaths ?? []).map { $0 + "\n" }.joined().utf8)
         case .image:
             guard let file = item.imageFile else { throw Failure(description: "image file missing") }
-            return directory.appending(path: "Images").appending(path: file).path + "\n"
+            return try cipher.read(directory.appending(path: "Images").appending(path: file))
         }
     }
 }

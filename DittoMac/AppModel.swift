@@ -6,7 +6,9 @@ import Observation
 @MainActor
 @Observable
 final class AppModel {
-    let store = ClipboardStore(directory: UITestConfiguration.current?.directory)
+    /// UI tests leave the keychain alone.
+    let store = ClipboardStore(directory: UITestConfiguration.current?.directory,
+                               keys: UITestConfiguration.current == nil ? .keychain : .fixed())
     /// UI tests use the default shortcut, whatever the user saved.
     private(set) var shortcut = UITestConfiguration.current == nil ? HotKeyShortcut.load() : .standard
     private(set) var shortcutStatus = "Raccourci non initialisé"

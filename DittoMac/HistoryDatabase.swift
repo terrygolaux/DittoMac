@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SQLite3
 
@@ -5,31 +6,47 @@ import SQLite3
 /// instead of the whole history.
 ///
 /// Each row holds the entry encoded as JSON, so older entries keep decoding as `ClipItem` evolves,
-/// and a `seq` that orders the history: the higher, the closer to the top. The database remembers
+/// then encrypted, and a `seq` that orders the history: the higher, the closer to the top. The database remembers
 /// what it last wrote and `sync` only writes the difference.
 final class HistoryDatabase {
     struct Failure: Error, CustomStringConvertible {
         let description: String
+        var code: Int32 = SQLITE_ERROR
+        var isWrongKey = false
+
+        /// Retrying cannot help: the file is damaged, or was encrypted with another key.
+        var isUnreadable: Bool { isWrongKey || code == SQLITE_CORRUPT || code == SQLITE_NOTADB }
     }
 
-    private static let schemaVersion: Int32 = 1
+    /// 1 held plain JSON in `items`; 2 holds it encrypted in `entries`.
+    private static let schemaVersion: Int32 = 2
+    /// Sealed into `meta`, to tell a wrong key from damaged rows.
+    private static let keyCheck = "key-check"
     /// SQLITE_TRANSIENT: SQLite copies the bound bytes.
     private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
     private var db: OpaquePointer?
+    private let cipher: HistoryCipher
     /// What the file holds, as of the last successful `load` or `sync`.
     private var stored: [UUID: (item: ClipItem, seq: Int64)] = [:]
     private var maxSeq: Int64 = 0
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
-    init(url: URL) throws {
+    init(url: URL, cipher: HistoryCipher) throws {
+        self.cipher = cipher
         try open(url, flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
         do {
             // WAL: a write only appends to the log; NORMAL stays consistent after a crash.
             try execute("PRAGMA journal_mode = WAL")
             try execute("PRAGMA synchronous = NORMAL")
+            // Deleted content is overwritten with zeros rather than left in free pages.
+            try execute("PRAGMA secure_delete = ON")
             try migrate()
+            try checkKey()
+            try scrubIfNeeded()
+            // Also empties a log left by a crash, which may hold what was deleted since.
+            try execute("PRAGMA wal_checkpoint(TRUNCATE)")
         } catch {
             sqlite3_close_v2(db)
             db = nil
@@ -43,26 +60,43 @@ final class HistoryDatabase {
 
     /// Reads every entry, top of the history first, without ever writing: no migration, and rows
     /// that no longer decode are skipped, not deleted. For other processes, while the app runs or not.
-    static func readItems(at url: URL) throws -> [ClipItem] {
-        try HistoryDatabase(readingAt: url).readRows()
+    static func readItems(at url: URL, cipher: HistoryCipher) throws -> [ClipItem] {
+        try HistoryDatabase(readingAt: url, cipher: cipher).readRows()
     }
 
-    private init(readingAt url: URL) throws {
+    /// Whether the file holds an encrypted history, which only its key can read.
+    static func isEncrypted(at url: URL) -> Bool {
+        guard FileManager.default.fileExists(atPath: url.path) else { return false }
+        // The cipher is not used to read the version.
+        let database = HistoryDatabase(cipher: HistoryCipher(key: .init(size: .bits256)))
+        guard (try? database.open(url, flags: SQLITE_OPEN_READWRITE)) != nil else { return false }
+        return (try? database.userVersion()) ?? 0 >= 2
+    }
+
+    private init(cipher: HistoryCipher) {
+        self.cipher = cipher
+    }
+
+    private init(readingAt url: URL, cipher: HistoryCipher) throws {
+        self.cipher = cipher
         // Not SQLITE_OPEN_READONLY, which cannot open a WAL database closed without its -wal file.
         // Without SQLITE_OPEN_CREATE a missing file stays missing, and query_only refuses any change.
         try open(url, flags: SQLITE_OPEN_READWRITE)
         try execute("PRAGMA query_only = ON")
         let version = try userVersion()
         guard version == Self.schemaVersion else {
-            throw Failure(description: "unsupported schema version \(version)")
+            throw Failure(description: version < Self.schemaVersion
+                ? "the history is not encrypted yet: open Ditto Mac once"
+                : "unsupported schema version \(version)")
         }
+        try checkKey()
     }
 
     var isEmpty: Bool { stored.isEmpty }
 
     /// Reads every entry, top of the history first. Rows that no longer decode are deleted.
     func load() throws -> [ClipItem] {
-        let statement = try prepare("SELECT id, seq, data FROM items ORDER BY seq DESC")
+        let statement = try prepare("SELECT id, seq, data FROM entries ORDER BY seq DESC")
         defer { sqlite3_finalize(statement) }
         var items: [ClipItem] = []
         var unreadable: [String] = []
@@ -74,9 +108,9 @@ final class HistoryDatabase {
             guard result == SQLITE_ROW else { throw error() }
             let id = String(cString: sqlite3_column_text(statement, 0))
             let seq = sqlite3_column_int64(statement, 1)
-            let data = Data(bytes: sqlite3_column_blob(statement, 2), count: Int(sqlite3_column_bytes(statement, 2)))
+            let data = blob(statement, 2)
             maxSeq = max(maxSeq, seq)
-            guard let item = try? decoder.decode(ClipItem.self, from: data), item.id.uuidString == id else {
+            guard let item = try? decode(data, id: id), item.id.uuidString == id else {
                 unreadable.append(id)
                 continue
             }
@@ -85,7 +119,7 @@ final class HistoryDatabase {
         }
         if !unreadable.isEmpty {
             try transaction {
-                let delete = try prepare("DELETE FROM items WHERE id = ?")
+                let delete = try prepare("DELETE FROM entries WHERE id = ?")
                 defer { sqlite3_finalize(delete) }
                 for id in unreadable { try run(delete) { bind(id, at: 1, in: delete) } }
             }
@@ -123,19 +157,19 @@ final class HistoryDatabase {
 
         try transaction {
             let upsert = try prepare("""
-                INSERT INTO items (id, seq, data) VALUES (?, ?, ?)
+                INSERT INTO entries (id, seq, data) VALUES (?, ?, ?)
                 ON CONFLICT (id) DO UPDATE SET seq = excluded.seq, data = excluded.data
                 """)
             defer { sqlite3_finalize(upsert) }
             for (item, seq) in upserts {
-                let data = try encoder.encode(item)
+                let data = try cipher.seal(encoder.encode(item), context: item.id.uuidString)
                 try run(upsert) {
                     bind(item.id.uuidString, at: 1, in: upsert)
                     sqlite3_bind_int64(upsert, 2, seq)
-                    _ = data.withUnsafeBytes { sqlite3_bind_blob(upsert, 3, $0.baseAddress, Int32($0.count), Self.transient) }
+                    bind(data, at: 3, in: upsert)
                 }
             }
-            let delete = try prepare("DELETE FROM items WHERE id = ?")
+            let delete = try prepare("DELETE FROM entries WHERE id = ?")
             defer { sqlite3_finalize(delete) }
             for id in deletions { try run(delete) { bind(id.uuidString, at: 1, in: delete) } }
         }
@@ -145,23 +179,27 @@ final class HistoryDatabase {
     }
 
     private func readRows() throws -> [ClipItem] {
-        let statement = try prepare("SELECT data FROM items ORDER BY seq DESC")
+        let statement = try prepare("SELECT id, data FROM entries ORDER BY seq DESC")
         defer { sqlite3_finalize(statement) }
         var items: [ClipItem] = []
         while true {
             let result = sqlite3_step(statement)
             if result == SQLITE_DONE { return items }
             guard result == SQLITE_ROW else { throw error() }
-            let data = Data(bytes: sqlite3_column_blob(statement, 0), count: Int(sqlite3_column_bytes(statement, 0)))
-            if let item = try? decoder.decode(ClipItem.self, from: data) { items.append(item) }
+            let id = String(cString: sqlite3_column_text(statement, 0))
+            if let item = try? decode(blob(statement, 1), id: id) { items.append(item) }
         }
+    }
+
+    private func decode(_ data: Data, id: String) throws -> ClipItem {
+        try decoder.decode(ClipItem.self, from: cipher.open(data, context: id))
     }
 
     // MARK: SQLite
 
     private func open(_ url: URL, flags: Int32) throws {
         guard sqlite3_open_v2(url.path, &db, flags | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else {
-            let failure = Failure(description: db.map { String(cString: sqlite3_errmsg($0)) } ?? "open failed")
+            let failure = error()
             sqlite3_close_v2(db)
             db = nil
             throw failure
@@ -171,20 +209,76 @@ final class HistoryDatabase {
     }
 
     private func migrate() throws {
-        let version = try userVersion()
-        guard version < Self.schemaVersion else { return }
+        guard try userVersion() < Self.schemaVersion else { return }
         try transaction {
-            if version < 1 {
-                try execute("""
-                    CREATE TABLE IF NOT EXISTS items (
-                        id TEXT PRIMARY KEY NOT NULL,
-                        seq INTEGER NOT NULL,
-                        data BLOB NOT NULL
-                    ) WITHOUT ROWID
-                    """)
-                try execute("CREATE INDEX IF NOT EXISTS items_seq ON items (seq)")
+            // Read again under the write lock: another instance may have migrated meanwhile.
+            let version = try userVersion()
+            guard version < Self.schemaVersion else { return }
+            try execute("""
+                CREATE TABLE entries (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    seq INTEGER NOT NULL,
+                    data BLOB NOT NULL
+                ) WITHOUT ROWID
+                """)
+            try execute("CREATE INDEX entries_seq ON entries (seq)")
+            try execute("CREATE TABLE meta (name TEXT PRIMARY KEY NOT NULL, value BLOB NOT NULL) WITHOUT ROWID")
+            try setMeta(Self.keyCheck, cipher.seal(Data(), context: Self.keyCheck))
+            if version == 1 {
+                try encryptPlainRows()
+                try execute("DROP TABLE items")
+                // Cleared once the file has been rewritten, which cannot happen inside a transaction.
+                try setMeta("scrub", Data())
             }
             try execute("PRAGMA user_version = \(Self.schemaVersion)")
+        }
+    }
+
+    private func encryptPlainRows() throws {
+        let select = try prepare("SELECT id, seq, data FROM items")
+        defer { sqlite3_finalize(select) }
+        let insert = try prepare("INSERT INTO entries (id, seq, data) VALUES (?, ?, ?)")
+        defer { sqlite3_finalize(insert) }
+        while true {
+            let result = sqlite3_step(select)
+            if result == SQLITE_DONE { return }
+            guard result == SQLITE_ROW else { throw error() }
+            let id = String(cString: sqlite3_column_text(select, 0))
+            let data = try cipher.seal(blob(select, 2), context: id)
+            try run(insert) {
+                bind(id, at: 1, in: insert)
+                sqlite3_bind_int64(insert, 2, sqlite3_column_int64(select, 1))
+                bind(data, at: 3, in: insert)
+            }
+        }
+    }
+
+    private func checkKey() throws {
+        let statement = try prepare("SELECT value FROM meta WHERE name = '\(Self.keyCheck)'")
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_step(statement) == SQLITE_ROW,
+              (try? cipher.open(blob(statement, 0), context: Self.keyCheck)) != nil else {
+            throw Failure(description: "the history was encrypted with another key", isWrongKey: true)
+        }
+    }
+
+    /// Rewrites the whole file after a migration, so no plain text is left in pages freed
+    /// before `secure_delete`. A crash or a failure leaves it to the next launch.
+    private func scrubIfNeeded() throws {
+        let statement = try prepare("SELECT 1 FROM meta WHERE name = 'scrub'")
+        let needed = sqlite3_step(statement) == SQLITE_ROW
+        sqlite3_finalize(statement)
+        guard needed else { return }
+        try execute("VACUUM")
+        try execute("DELETE FROM meta WHERE name = 'scrub'")
+    }
+
+    private func setMeta(_ name: String, _ value: Data) throws {
+        let statement = try prepare("INSERT INTO meta (name, value) VALUES (?, ?)")
+        defer { sqlite3_finalize(statement) }
+        try run(statement) {
+            bind(name, at: 1, in: statement)
+            bind(value, at: 2, in: statement)
         }
     }
 
@@ -230,7 +324,22 @@ final class HistoryDatabase {
         sqlite3_bind_text(statement, index, text, -1, Self.transient)
     }
 
+    private func bind(_ data: Data, at index: Int32, in statement: OpaquePointer?) {
+        // An empty blob has no base address, which would bind NULL.
+        if data.isEmpty {
+            sqlite3_bind_zeroblob(statement, index, 0)
+        } else {
+            _ = data.withUnsafeBytes { sqlite3_bind_blob(statement, index, $0.baseAddress, Int32($0.count), Self.transient) }
+        }
+    }
+
+    private func blob(_ statement: OpaquePointer?, _ column: Int32) -> Data {
+        guard let bytes = sqlite3_column_blob(statement, column) else { return Data() }
+        return Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, column)))
+    }
+
     private func error() -> Failure {
-        Failure(description: db.map { String(cString: sqlite3_errmsg($0)) } ?? "no database")
+        Failure(description: db.map { String(cString: sqlite3_errmsg($0)) } ?? "no database",
+                code: db.map { sqlite3_errcode($0) } ?? SQLITE_ERROR)
     }
 }

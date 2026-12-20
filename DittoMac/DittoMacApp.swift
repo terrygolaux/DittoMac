@@ -37,6 +37,9 @@ private struct MenuContent: View {
     var body: some View {
         Button("Afficher l’historique (\(model.shortcut.label))") { model.showHistory() }
         Text("\(model.store.history.items.count) éléments")
+        if let problem = model.store.persistenceProblem {
+            Text(problem)
+        }
         Divider()
         Button(model.store.isPaused ? "Reprendre l’enregistrement" : "Mettre en pause") {
             model.store.isPaused.toggle()
