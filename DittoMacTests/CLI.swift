@@ -1,0 +1,1 @@
+../DittoMacCLI/CLI.swift

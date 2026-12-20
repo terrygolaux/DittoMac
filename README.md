@@ -61,6 +61,27 @@ SwiftUI et AppKit, sans dépendance externe, sur le même modèle que WindowGrid
 Le menu de la barre des menus permet aussi de mettre l’enregistrement en pause, d’effacer
 l’historique et d’ouvrir les préférences (raccourci, nombre d’éléments conservés, lancement à l’ouverture de session).
 
+## Ligne de commande
+
+`dittomac` lit l’historique sans jamais le modifier, que l’app tourne ou non.
+
+```sh
+dittomac list                                      # « numéro <tab> titre », une ligne par élément
+dittomac get 3                                     # contenu de l’élément 3
+dittomac list | fzf | cut -f1 | xargs dittomac get # choisir dans fzf
+```
+
+Les numéros suivent l’ordre du panneau (épinglés d’abord, puis du plus récent au plus ancien) : une nouvelle
+copie les décale. `get` écrit un texte tel quel, sans mise en forme ; pour des fichiers, leurs chemins ;
+pour une image, le chemin du PNG.
+
+Pour l’installer dans `~/.local/bin` (à mettre dans le `PATH`) :
+
+```sh
+xcodebuild -project DittoMac.xcodeproj -scheme DittoMac -configuration Release -destination 'platform=macOS' -derivedDataPath DerivedData build
+mkdir -p ~/.local/bin && cp DerivedData/Build/Products/Release/dittomac ~/.local/bin/
+```
+
 ## Fonctionnement
 
 - `ClipboardStore` interroge `NSPasteboard.changeCount` toutes les 400 ms : macOS ne fournit pas de

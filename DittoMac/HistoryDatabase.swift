@@ -24,15 +24,7 @@ final class HistoryDatabase {
     private let decoder = JSONDecoder()
 
     init(url: URL) throws {
-        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
-        guard sqlite3_open_v2(url.path, &db, flags, nil) == SQLITE_OK else {
-            let failure = Failure(description: db.map { String(cString: sqlite3_errmsg($0)) } ?? "open failed")
-            sqlite3_close_v2(db)
-            db = nil
-            throw failure
-        }
-        // A second instance holding a write lock is waited for, not taken for a broken file.
-        sqlite3_busy_timeout(db, 2000)
+        try open(url, flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
         do {
             // WAL: a write only appends to the log; NORMAL stays consistent after a crash.
             try execute("PRAGMA journal_mode = WAL")
@@ -47,6 +39,23 @@ final class HistoryDatabase {
 
     deinit {
         sqlite3_close_v2(db)
+    }
+
+    /// Reads every entry, top of the history first, without ever writing: no migration, and rows
+    /// that no longer decode are skipped, not deleted. For other processes, while the app runs or not.
+    static func readItems(at url: URL) throws -> [ClipItem] {
+        try HistoryDatabase(readingAt: url).readRows()
+    }
+
+    private init(readingAt url: URL) throws {
+        // Not SQLITE_OPEN_READONLY, which cannot open a WAL database closed without its -wal file.
+        // Without SQLITE_OPEN_CREATE a missing file stays missing, and query_only refuses any change.
+        try open(url, flags: SQLITE_OPEN_READWRITE)
+        try execute("PRAGMA query_only = ON")
+        let version = try userVersion()
+        guard version == Self.schemaVersion else {
+            throw Failure(description: "unsupported schema version \(version)")
+        }
     }
 
     var isEmpty: Bool { stored.isEmpty }
@@ -135,7 +144,31 @@ final class HistoryDatabase {
         return upserts.count + deletions.count
     }
 
+    private func readRows() throws -> [ClipItem] {
+        let statement = try prepare("SELECT data FROM items ORDER BY seq DESC")
+        defer { sqlite3_finalize(statement) }
+        var items: [ClipItem] = []
+        while true {
+            let result = sqlite3_step(statement)
+            if result == SQLITE_DONE { return items }
+            guard result == SQLITE_ROW else { throw error() }
+            let data = Data(bytes: sqlite3_column_blob(statement, 0), count: Int(sqlite3_column_bytes(statement, 0)))
+            if let item = try? decoder.decode(ClipItem.self, from: data) { items.append(item) }
+        }
+    }
+
     // MARK: SQLite
+
+    private func open(_ url: URL, flags: Int32) throws {
+        guard sqlite3_open_v2(url.path, &db, flags | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else {
+            let failure = Failure(description: db.map { String(cString: sqlite3_errmsg($0)) } ?? "open failed")
+            sqlite3_close_v2(db)
+            db = nil
+            throw failure
+        }
+        // A second instance holding a write lock is waited for, not taken for a broken file.
+        sqlite3_busy_timeout(db, 2000)
+    }
 
     private func migrate() throws {
         let version = try userVersion()

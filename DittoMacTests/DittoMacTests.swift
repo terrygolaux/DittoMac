@@ -484,3 +484,50 @@ struct HistoryDatabaseTests {
         sqlite3_close(db)
     }
 }
+
+struct CLITests {
+    @Test func listNumbersPinnedEntriesFirstOnOneLineEach() {
+        var history = ClipboardHistory()
+        history.add(.text("un"))
+        history.add(.text("\n  a\tb\u{1B}[31m\nsuite"))
+        history.setPinned(true, id: history.items[1].id)
+        let ordered = CLI.ordered(history.items)
+        #expect(CLI.list(ordered) == "1\tun\n2\ta b [31m\n")
+    }
+
+    @Test func getReturnsTheContentAsItIs() throws {
+        let items = [ClipItem.text("a\nb"), .files(["/tmp/x", "/tmp/y"]), .image(file: "i.png", hash: "h", width: 1, height: 1)]
+        let directory = URL(filePath: "/data", directoryHint: .isDirectory)
+        #expect(try CLI.content(number: "1", in: items, directory: directory) == "a\nb")
+        #expect(try CLI.content(number: "2", in: items, directory: directory) == "/tmp/x\n/tmp/y\n")
+        #expect(try CLI.content(number: "3", in: items, directory: directory) == "/data/Images/i.png\n")
+        for wrong in ["0", "4", "x"] {
+            #expect(throws: CLI.Failure.self) { try CLI.content(number: wrong, in: items, directory: directory) }
+        }
+    }
+
+    @Test func readingNeverWrites() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "history.sqlite")
+        #expect(throws: (any Error).self) { try HistoryDatabase.readItems(at: url) }
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+
+        // Closed cleanly, as after the app quits: no -wal file is left.
+        do { try HistoryDatabase(url: url).sync([.text("deux"), .text("un")]) }
+        #expect(try HistoryDatabase.readItems(at: url).map(\.text) == ["deux", "un"])
+
+        var connection: OpaquePointer?
+        sqlite3_open(url.path, &connection)
+        sqlite3_exec(connection, "INSERT INTO items VALUES ('broken', 99, X'00')", nil, nil, nil)
+        #expect(try HistoryDatabase.readItems(at: url).map(\.text) == ["deux", "un"])
+        // The unreadable row is still there.
+        var statement: OpaquePointer?
+        sqlite3_prepare_v2(connection, "SELECT COUNT(*) FROM items", -1, &statement, nil)
+        sqlite3_step(statement)
+        #expect(sqlite3_column_int(statement, 0) == 3)
+        sqlite3_finalize(statement)
+        sqlite3_close(connection)
+    }
+}
