@@ -1,15 +1,18 @@
 import SwiftUI
 
 struct HistoryView: View {
-    let store: ClipboardStore
+    let model: AppModel
     @Bindable var state: HistoryPanelState
     let onClick: (Int) -> Void
-    let pasteRichTextByDefault: Bool
     /// The flag asks for the other text mode than the preference, as ⇧↩ does.
     let onPaste: (ClipItem, Bool) -> Void
     let onTogglePin: (ClipItem) -> Void
     let onDelete: (ClipItem) -> Void
     @FocusState private var searchFocused: Bool
+
+    private var store: ClipboardStore { model.store }
+    private var pasteRichTextByDefault: Bool { model.pasteRichTextByDefault }
+    private var fonts: PanelFonts { PanelFonts(size: model.textSize) }
 
     var body: some View {
         let results = store.search(state.query)
@@ -19,12 +22,12 @@ struct HistoryView: View {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("Rechercher  ('exact  ^début  fin$  !exclure  a | b  @app)", text: $state.query)
                     .textFieldStyle(.plain)
-                    .font(.title3)
+                    .font(fonts.search)
                     .focused($searchFocused)
                     .accessibilityIdentifier("searchField")
                 if store.isPaused {
                     Label("En pause", systemImage: "pause.circle")
-                        .font(.caption)
+                        .font(fonts.caption)
                         .foregroundStyle(.orange)
                 }
             }
@@ -50,7 +53,7 @@ struct HistoryView: View {
                                 ClipRow(item: item, index: index, isSelected: index == state.selection,
                                         markNumber: state.markNumber(of: item.id), query: query,
                                         thumbnail: item.kind == .image ? store.thumbnail(for: item) : nil,
-                                        appIcon: store.appIcon(for: item))
+                                        appIcon: store.appIcon(for: item), fonts: fonts)
                                     .id(item.id)
                                     .accessibilityIdentifier("clipRow")
                                     .contentShape(Rectangle())
@@ -89,6 +92,9 @@ struct HistoryView: View {
                     .onChange(of: state.selection) { _, selection in
                         if results.indices.contains(selection) { proxy.scrollTo(results[selection].id) }
                     }
+                    .onChange(of: model.textSize) {
+                        if results.indices.contains(state.selection) { proxy.scrollTo(results[state.selection].id) }
+                    }
                 }
             }
 
@@ -105,7 +111,7 @@ struct HistoryView: View {
                     .accessibilityIdentifier("resultCount")
                     .foregroundStyle(.secondary)
             }
-            .font(.caption)
+            .font(fonts.caption)
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
         }
@@ -120,6 +126,19 @@ struct HistoryView: View {
     }
 }
 
+/// macOS has no Dynamic Type: the panel's fonts and icons are derived from the chosen title size,
+/// in the proportions of the system styles (title3, body, caption).
+private struct PanelFonts {
+    let size: CGFloat
+
+    var search: Font { .system(size: size * 15 / 13) }
+    var title: Font { .system(size: size) }
+    var caption: Font { .system(size: size * 10 / 13) }
+
+    /// A dimension given for the standard size.
+    func scaled(_ length: CGFloat) -> CGFloat { (length * size / AppModel.standardTextSize).rounded() }
+}
+
 private struct ClipRow: View {
     let item: ClipItem
     let index: Int
@@ -128,6 +147,7 @@ private struct ClipRow: View {
     let query: FuzzyQuery
     let thumbnail: NSImage?
     let appIcon: NSImage?
+    let fonts: PanelFonts
 
     private static let maxDisplayedCharacters = 300
 
@@ -137,20 +157,20 @@ private struct ClipRow: View {
                 if let markNumber {
                     // Marked: the number is the paste order.
                     Text("\(markNumber)")
-                        .font(.caption2.bold().monospacedDigit())
+                        .font(fonts.caption.bold().monospacedDigit())
                         .foregroundStyle(isSelected ? Color.accentColor : .white)
-                        .frame(width: 18, height: 18)
+                        .frame(width: fonts.scaled(18), height: fonts.scaled(18))
                         .background(isSelected ? Color.white : Color.accentColor, in: Circle())
                         .accessibilityLabel("Sélectionné, position \(markNumber)")
                 } else {
                     Text(index < 9 ? "\(index + 1)" : "")
-                        .font(.caption.monospacedDigit())
+                        .font(fonts.caption.monospacedDigit())
                         .foregroundStyle(isSelected ? .white.opacity(0.8) : .secondary)
                 }
             }
-            .frame(width: 18)
+            .frame(width: fonts.scaled(18))
             preview
-                .frame(width: 32, height: 32)
+                .frame(width: fonts.scaled(32), height: fonts.scaled(32))
             VStack(alignment: .leading, spacing: 2) {
                 Text(highlightedTitle)
                     .lineLimit(2)
@@ -164,7 +184,7 @@ private struct ClipRow: View {
                             if let appIcon {
                                 Image(nsImage: appIcon)
                                     .resizable()
-                                    .frame(width: 14, height: 14)
+                                    .frame(width: fonts.scaled(14), height: fonts.scaled(14))
                                     .accessibilityHidden(true)
                             }
                             if let source = item.sourceApp { Text(source) }
@@ -174,24 +194,25 @@ private struct ClipRow: View {
                     Text(Self.timeLabel(item.date))
                         .help(item.date.formatted(date: .complete, time: .standard))
                 }
-                .font(.caption)
+                .font(fonts.caption)
                 .foregroundStyle(isSelected ? .white.opacity(0.8) : .secondary)
             }
             Spacer(minLength: 0)
             if item.hasRichText {
                 Image(systemName: "textformat")
-                    .font(.caption)
+                    .font(fonts.caption)
                     .foregroundStyle(isSelected ? .white.opacity(0.8) : .secondary)
                     .help("Texte avec mise en forme : ⇧↩ pour changer de mode de collage")
                     .accessibilityLabel("Texte riche")
             }
             if item.isPinned {
                 Image(systemName: "pin.fill")
-                    .font(.caption)
+                    .font(fonts.caption)
                     .foregroundStyle(isSelected ? Color.white : Color.orange)
                     .accessibilityLabel("Épinglé")
             }
         }
+        .font(fonts.title)
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .foregroundStyle(isSelected ? .white : .primary)
@@ -225,7 +246,7 @@ private struct ClipRow: View {
             guard !run.isEmpty else { return }
             var part = AttributedString(run)
             if runMatched {
-                part.font = .body.bold()
+                part.font = fonts.title.bold()
                 part.foregroundColor = isSelected ? .yellow : .orange
             }
             result += part

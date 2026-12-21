@@ -26,6 +26,8 @@ SwiftUI et AppKit, sans dépendance externe, sur le même modèle que WindowGrid
      sélection, **⌘-clic** et **⇧-clic** à la souris. Un numéro indique l’ordre de sélection.
      **↩** colle la sélection d’un seul coup, **⌘⌫** la supprime, **⌘P** l’épingle, **Échap** la vide.
    - Tirer un bord ou un coin du panneau le redimensionne ; la taille est conservée d’une ouverture à l’autre.
+   - **⌘+** et **⌘−** changent la taille du texte du panneau (de 10 à 24 pt), **⌘0** la rétablit ; elle est
+     conservée et se règle aussi dans les préférences.
    - **⌘⌫** supprime l’élément sélectionné, **Échap** ou un clic ailleurs ferment le panneau.
 4. Pour le collage automatique, autoriser Ditto Mac dans Réglages Système > Confidentialité et sécurité >
    Accessibilité (bouton « Autoriser l’accès… » dans les préférences). Sans cette permission,
@@ -60,7 +62,7 @@ SwiftUI et AppKit, sans dépendance externe, sur le même modèle que WindowGrid
 - Seuls les 200 000 premiers caractères d’un élément sont parcourus. Le texte normalisé est mis en cache.
 
 Le menu de la barre des menus permet aussi de mettre l’enregistrement en pause, d’effacer
-l’historique et d’ouvrir les préférences (raccourci, nombre d’éléments conservés, lancement à l’ouverture de session).
+l’historique et d’ouvrir les préférences (raccourci, taille du texte, nombre d’éléments conservés, lancement à l’ouverture de session).
 
 ## Ligne de commande
 

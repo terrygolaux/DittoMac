@@ -299,10 +299,9 @@ final class HistoryPanelController {
         panel.hasShadow = true
         let hostingView = NSHostingView(rootView:
             HistoryView(
-                store: model.store,
+                model: model,
                 state: state,
                 onClick: { [weak self] index in self?.click(at: index) },
-                pasteRichTextByDefault: model.pasteRichTextByDefault,
                 onPaste: { [weak self] item, alternate in
                     self?.paste(self?.targets(for: item) ?? [], alternate: alternate)
                 },
@@ -458,7 +457,23 @@ final class HistoryPanelController {
                 if items.indices.contains(digit - 1) { paste([items[digit - 1]], alternate: flags.contains(.shift)) }
                 return true
             }
+            if flags.contains(.command), changeTextSize(event) { return true }
             return redirectTyping(event, flags: flags)
+        }
+        return true
+    }
+
+    /// ⌘+, ⌘− and ⌘0. Plus and minus go by character: their keys move between AZERTY and QWERTY.
+    private func changeTextSize(_ event: NSEvent) -> Bool {
+        if [kVK_ANSI_0, kVK_ANSI_Keypad0].contains(Int(event.keyCode)) {
+            model.setTextSize(AppModel.standardTextSize)
+            return true
+        }
+        switch event.charactersIgnoringModifiers {
+        // "=" is ⌘+ without ⇧ on the layouts where they share a key.
+        case "+", "=": model.setTextSize(model.textSize + 1)
+        case "-", "_": model.setTextSize(model.textSize - 1)
+        default: return false
         }
         return true
     }

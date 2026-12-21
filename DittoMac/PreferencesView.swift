@@ -60,6 +60,19 @@ struct PreferencesView: View {
                 ShortcutRecorder(model: model)
             }
 
+            Section("Affichage") {
+                HStack {
+                    Stepper("Taille du texte du panneau : \(Int(model.textSize)) pt", value: Binding(
+                        get: { model.textSize }, set: { model.setTextSize($0) }
+                    ), in: AppModel.textSizeRange)
+                    Button("Par défaut") { model.setTextSize(AppModel.standardTextSize) }
+                        .disabled(model.textSize == AppModel.standardTextSize)
+                }
+                Text("Dans le panneau : ⌘+ agrandit, ⌘− réduit, ⌘0 rétablit.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             Section("Historique") {
                 HistoryLimitStepper(store: model.store)
                 Toggle("Mettre en pause l’enregistrement", isOn: Binding(

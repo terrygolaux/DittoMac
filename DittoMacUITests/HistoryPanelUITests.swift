@@ -180,6 +180,36 @@ final class HistoryPanelUITests: XCTestCase {
         waitForRowCount(1)
     }
 
+    func testCommandPlusMinusAndZeroChangeTextSize() {
+        func waitForRowHeight(_ condition: String, _ height: CGFloat, line: UInt = #line) {
+            let row = rows.firstMatch
+            let predicate = NSPredicate { _, _ in
+                switch condition {
+                case ">": row.frame.height > height + 3
+                case "<": row.frame.height < height - 3
+                default: abs(row.frame.height - height) <= 1
+                }
+            }
+            let expectation = XCTNSPredicateExpectation(predicate: predicate, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 3), .completed,
+                           "Hauteur attendue \(condition) \(height), trouvée \(row.frame.height)", line: line)
+        }
+
+        waitForRowCount(5)
+        let standard = rows.firstMatch.frame.height
+        for _ in 0..<6 { app.typeKey("+", modifierFlags: .command) }
+        waitForRowHeight(">", standard)
+        let screenshot = XCTAttachment(screenshot: app.dialogs.firstMatch.screenshot())
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+
+        app.typeKey("0", modifierFlags: .command)
+        waitForRowHeight("=", standard)
+        for _ in 0..<3 { app.typeKey("-", modifierFlags: .command) }
+        waitForRowHeight("<", standard)
+        XCTAssertEqual(searchField.value as? String, "", "Les raccourcis ne doivent rien taper")
+    }
+
     func testEscapeClosesPanel() {
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(searchField.waitForNonExistence(timeout: 2))

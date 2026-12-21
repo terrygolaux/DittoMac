@@ -35,6 +35,22 @@ final class AppModel {
     var customSeparator = UserDefaults.standard.string(forKey: "customPasteSeparator") ?? " | " {
         didSet { UserDefaults.standard.set(customSeparator, forKey: "customPasteSeparator") }
     }
+    static let standardTextSize = 13.0
+    static let textSizeRange = 10.0...24.0
+    /// Point size of the titles in the history panel; its other texts and icons follow.
+    /// UI tests always start from the standard size and save nothing.
+    private(set) var textSize = UITestConfiguration.current != nil ? standardTextSize
+        : clampedTextSize(UserDefaults.standard.object(forKey: "historyTextSize") as? Double ?? standardTextSize) {
+        didSet {
+            if UITestConfiguration.current == nil { UserDefaults.standard.set(textSize, forKey: "historyTextSize") }
+        }
+    }
+
+    func setTextSize(_ size: Double) { textSize = Self.clampedTextSize(size) }
+
+    private static func clampedTextSize(_ size: Double) -> Double {
+        min(max(size, textSizeRange.lowerBound), textSizeRange.upperBound)
+    }
 
     var separatorValue: String { pasteSeparator.value(custom: customSeparator) }
     @ObservationIgnored private var hotKeys: HotKeyCenter?
