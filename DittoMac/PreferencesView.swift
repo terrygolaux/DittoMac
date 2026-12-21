@@ -8,6 +8,11 @@ struct PreferencesView: View {
     let model: AppModel
     @Environment(\.scenePhase) private var scenePhase
 
+    private static var height: CGFloat {
+        let screen = NSScreen.main?.visibleFrame.height ?? 800
+        return min(760, max(360, screen - 120))
+    }
+
     var body: some View {
         Form {
             Section("Collage") {
@@ -82,8 +87,8 @@ struct PreferencesView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 480)
-        .fixedSize(horizontal: false, vertical: true)
+        // The form scrolls when the window cannot hold it: never taller than the screen.
+        .frame(width: 480, height: Self.height)
         .onAppear { model.refreshPermission() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { model.refreshPermission() }
