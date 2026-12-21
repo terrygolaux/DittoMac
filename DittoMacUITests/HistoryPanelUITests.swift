@@ -145,6 +145,41 @@ final class HistoryPanelUITests: XCTestCase {
         XCTAssertTrue(searchField.exists)
     }
 
+    func testDraggingEdgesAndCornerResizesPanel() {
+        let panel = app.dialogs.firstMatch
+        XCTAssertTrue(panel.exists)
+        /// `inset` goes from the frame's limit to a point inside the grip.
+        func drag(from start: CGVector, inset: CGVector, by offset: CGVector) {
+            let grip = panel.coordinate(withNormalizedOffset: start).withOffset(inset)
+            grip.click(forDuration: 0.1, thenDragTo: grip.withOffset(offset))
+        }
+
+        // Shrinking always fits, wherever the panel opened.
+        let initial = panel.frame
+        drag(from: CGVector(dx: 1, dy: 0.5), inset: CGVector(dx: -3, dy: 0), by: CGVector(dx: -40, dy: 0))
+        XCTAssertEqual(panel.frame.width, initial.width - 40, accuracy: 3)
+        XCTAssertEqual(panel.frame.height, initial.height, accuracy: 1)
+        XCTAssertEqual(panel.frame.minX, initial.minX, accuracy: 1)
+
+        drag(from: CGVector(dx: 0, dy: 1), inset: CGVector(dx: 8, dy: -8), by: CGVector(dx: 30, dy: -80))
+        XCTAssertEqual(panel.frame.width, initial.width - 70, accuracy: 5)
+        XCTAssertEqual(panel.frame.height, initial.height - 80, accuracy: 3)
+        XCTAssertEqual(panel.frame.minY, initial.minY, accuracy: 1)
+
+        let right = panel.frame.maxX
+        drag(from: CGVector(dx: 0, dy: 0.5), inset: CGVector(dx: 3, dy: 0), by: CGVector(dx: 200, dy: 0))
+        XCTAssertEqual(panel.frame.width, 320, accuracy: 2, "Largeur minimale")
+        XCTAssertEqual(panel.frame.maxX, right, accuracy: 2, "Le bord opposé ne bouge pas")
+
+        let screenshot = XCTAttachment(screenshot: panel.screenshot())
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+
+        // Still usable after a resize.
+        app.typeText("wifi")
+        waitForRowCount(1)
+    }
+
     func testEscapeClosesPanel() {
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(searchField.waitForNonExistence(timeout: 2))

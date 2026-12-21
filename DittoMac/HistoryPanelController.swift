@@ -42,6 +42,144 @@ private final class HistoryPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// The size the user gave the panel by dragging its edges, kept between openings and launches.
+/// UI tests always start from the standard size and save nothing.
+private enum HistoryPanelSize {
+    static let standard = NSSize(width: 440, height: 520)
+    static let minimum = NSSize(width: 320, height: 240)
+    private static let widthKey = "historyPanelWidth"
+    private static let heightKey = "historyPanelHeight"
+
+    static func load() -> NSSize {
+        let defaults = UserDefaults.standard
+        guard UITestConfiguration.current == nil,
+              let width = defaults.object(forKey: widthKey) as? Double,
+              let height = defaults.object(forKey: heightKey) as? Double else { return standard }
+        return NSSize(width: max(width, minimum.width), height: max(height, minimum.height))
+    }
+
+    static func save(_ size: NSSize) {
+        guard UITestConfiguration.current == nil else { return }
+        UserDefaults.standard.set(Double(size.width), forKey: widthKey)
+        UserDefaults.standard.set(Double(size.height), forKey: heightKey)
+    }
+}
+
+/// Resizes the window from its edges and corners. The resizable style only gives this borderless
+/// panel 2 or 3 points to grab, and a click just beside them reaches the app behind, which closes
+/// the panel. Everything but the edges lets the mouse through to the content.
+private final class ResizeGripView: NSView {
+    private struct Edges: OptionSet {
+        let rawValue: Int
+        static let left = Edges(rawValue: 1)
+        static let right = Edges(rawValue: 2)
+        static let bottom = Edges(rawValue: 4)
+        static let top = Edges(rawValue: 8)
+    }
+
+    private static let thickness: CGFloat = 5
+    /// Larger than the edges: the rounded corners leave the very tip of the window transparent.
+    private static let cornerSize: CGFloat = 12
+
+    var onResizeEnd: (NSSize) -> Void = { _ in }
+    private var drag: (edges: Edges, mouse: NSPoint, frame: NSRect)?
+
+    private func edges(at point: NSPoint) -> Edges {
+        guard bounds.contains(point) else { return [] }
+        func near(_ distance: CGFloat) -> Edges {
+            var edges: Edges = []
+            if point.x < distance { edges.insert(.left) }
+            if point.x >= bounds.maxX - distance { edges.insert(.right) }
+            if point.y < distance { edges.insert(.bottom) }
+            if point.y >= bounds.maxY - distance { edges.insert(.top) }
+            return edges
+        }
+        let corner = near(Self.cornerSize)
+        let isCorner = !corner.isDisjoint(with: [.left, .right]) && !corner.isDisjoint(with: [.bottom, .top])
+        return isCorner ? corner : near(Self.thickness)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        edges(at: convert(point, from: superview)).isEmpty ? nil : self
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let window else { return }
+        drag = (edges(at: convert(event.locationInWindow, from: nil)), NSEvent.mouseLocation, window.frame)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let window, let drag else { return }
+        let mouse = NSEvent.mouseLocation
+        let dx = mouse.x - drag.mouse.x, dy = mouse.y - drag.mouse.y
+        let minimum = HistoryPanelSize.minimum
+        var frame = drag.frame
+        // The opposite edge stays in place, also once the minimum is reached.
+        if drag.edges.contains(.right) {
+            frame.size.width = max(minimum.width, drag.frame.width + dx)
+        } else if drag.edges.contains(.left) {
+            frame.size.width = max(minimum.width, drag.frame.width - dx)
+            frame.origin.x = drag.frame.maxX - frame.width
+        }
+        if drag.edges.contains(.top) {
+            frame.size.height = max(minimum.height, drag.frame.height + dy)
+        } else if drag.edges.contains(.bottom) {
+            frame.size.height = max(minimum.height, drag.frame.height - dy)
+            frame.origin.y = drag.frame.maxY - frame.height
+        }
+        window.setFrame(frame, display: true)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let window, let drag else { return }
+        self.drag = nil
+        window.invalidateShadow()
+        if window.frame.size != drag.frame.size { onResizeEnd(window.frame.size) }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        window?.invalidateCursorRects(for: self)
+    }
+
+    override func resetCursorRects() {
+        let corner = Self.cornerSize, edge = Self.thickness
+        let width = bounds.width, height = bounds.height
+        let innerWidth = max(0, width - 2 * corner), innerHeight = max(0, height - 2 * corner)
+        let areas: [(NSRect, Edges)] = [
+            (NSRect(x: 0, y: corner, width: edge, height: innerHeight), .left),
+            (NSRect(x: width - edge, y: corner, width: edge, height: innerHeight), .right),
+            (NSRect(x: corner, y: 0, width: innerWidth, height: edge), .bottom),
+            (NSRect(x: corner, y: height - edge, width: innerWidth, height: edge), .top),
+            (NSRect(x: 0, y: 0, width: corner, height: corner), [.left, .bottom]),
+            (NSRect(x: width - corner, y: 0, width: corner, height: corner), [.right, .bottom]),
+            (NSRect(x: 0, y: height - corner, width: corner, height: corner), [.left, .top]),
+            (NSRect(x: width - corner, y: height - corner, width: corner, height: corner), [.right, .top]),
+        ]
+        for (rect, edges) in areas { addCursorRect(rect, cursor: Self.cursor(for: edges)) }
+    }
+
+    private static func cursor(for edges: Edges) -> NSCursor {
+        if #available(macOS 15.0, *) {
+            let position: NSCursor.FrameResizePosition = switch edges {
+            case .left: .left
+            case .right: .right
+            case .bottom: .bottom
+            case .top: .top
+            case [.left, .bottom]: .bottomLeft
+            case [.right, .bottom]: .bottomRight
+            case [.left, .top]: .topLeft
+            default: .topRight
+            }
+            return .frameResize(position: position, directions: .all)
+        }
+        // macOS 14 has no public diagonal cursor.
+        return edges.isDisjoint(with: [.left, .right]) ? .resizeUpDown : .resizeLeftRight
+    }
+}
+
 /// A nonactivating panel near the pointer: the app being pasted into keeps its focus.
 @MainActor
 final class HistoryPanelController {
@@ -137,7 +275,8 @@ final class HistoryPanelController {
         let mouse = NSEvent.mouseLocation
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.screens.first else { return }
         let visible = screen.visibleFrame
-        let size = NSSize(width: min(440, visible.width), height: min(520, visible.height))
+        let saved = HistoryPanelSize.load()
+        let size = NSSize(width: min(saved.width, visible.width), height: min(saved.height, visible.height))
         // Open beside the pointer, flipping near an edge and keeping the whole panel visible.
         let preferredX = mouse.x + 12 + size.width <= visible.maxX ? mouse.x + 12 : mouse.x - size.width - 12
         let preferredY = mouse.y - size.height - 12 >= visible.minY ? mouse.y - size.height - 12 : mouse.y + 12
@@ -158,7 +297,7 @@ final class HistoryPanelController {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
-        panel.contentView = NSHostingView(rootView:
+        let hostingView = NSHostingView(rootView:
             HistoryView(
                 store: model.store,
                 state: state,
@@ -170,13 +309,25 @@ final class HistoryPanelController {
                 onTogglePin: { [weak self] item in self?.togglePin(self?.targets(for: item) ?? []) },
                 onDelete: { [weak self] item in self?.delete(self?.targets(for: item) ?? []) }
             )
-            .frame(width: size.width, height: size.height)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
             .overlay {
                 RoundedRectangle(cornerRadius: 16).strokeBorder(Color.primary.opacity(0.12))
             }
             .clipShape(RoundedRectangle(cornerRadius: 16))
         )
+        // The window sets the size, not the SwiftUI content.
+        hostingView.sizingOptions = []
+        let container = NSView(frame: NSRect(origin: .zero, size: size))
+        let grips = ResizeGripView(frame: container.bounds)
+        // Only a drag by the user is saved, not a size reduced to fit a small screen.
+        grips.onResizeEnd = { HistoryPanelSize.save($0) }
+        for view in [hostingView, grips] {
+            view.frame = container.bounds
+            view.autoresizingMask = [.width, .height]
+            container.addSubview(view)
+        }
+        panel.contentView = container
         self.panel = panel
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in

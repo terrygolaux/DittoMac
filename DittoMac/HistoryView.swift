@@ -96,9 +96,12 @@ struct HistoryView: View {
             HStack {
                 Text(state.notice ?? footerHint)
                     .foregroundStyle(state.notice == nil ? Color.secondary : Color.red)
+                    .lineLimit(1)
                     .accessibilityIdentifier("footerNotice")
                 Spacer()
                 Text("\(results.count) élément\(results.count > 1 ? "s" : "")")
+                    .lineLimit(1)
+                    .fixedSize()
                     .accessibilityIdentifier("resultCount")
                     .foregroundStyle(.secondary)
             }

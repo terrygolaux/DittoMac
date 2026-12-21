@@ -25,6 +25,7 @@ SwiftUI et AppKit, sans dépendance externe, sur le même modèle que WindowGrid
    - Sélection multiple : **⇥** sélectionne l’élément et descend (⇧⇥ monte), **⇧↑/⇧↓** étendent la
      sélection, **⌘-clic** et **⇧-clic** à la souris. Un numéro indique l’ordre de sélection.
      **↩** colle la sélection d’un seul coup, **⌘⌫** la supprime, **⌘P** l’épingle, **Échap** la vide.
+   - Tirer un bord ou un coin du panneau le redimensionne ; la taille est conservée d’une ouverture à l’autre.
    - **⌘⌫** supprime l’élément sélectionné, **Échap** ou un clic ailleurs ferment le panneau.
 4. Pour le collage automatique, autoriser Ditto Mac dans Réglages Système > Confidentialité et sécurité >
    Accessibilité (bouton « Autoriser l’accès… » dans les préférences). Sans cette permission,
