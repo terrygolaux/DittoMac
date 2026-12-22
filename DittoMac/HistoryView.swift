@@ -20,10 +20,11 @@ struct HistoryView: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Rechercher  ('exact  ^début  fin$  !exclure  a | b  @app)", text: $state.query)
+                TextField("Rechercher", text: $state.query)
                     .textFieldStyle(.plain)
                     .font(fonts.search)
                     .focused($searchFocused)
+                    .help("'exact   ^début   fin$   !exclure   a | b   @app")
                     .accessibilityIdentifier("searchField")
                 if store.isPaused {
                     Label("En pause", systemImage: "pause.circle")
@@ -165,75 +166,70 @@ private struct ClipRow: View {
                 } else {
                     Text(index < 9 ? "\(index + 1)" : "")
                         .font(fonts.caption.monospacedDigit())
-                        .foregroundStyle(isSelected ? .white.opacity(0.8) : .secondary)
+                        .foregroundStyle(isSelected ? AnyShapeStyle(.white.opacity(0.8)) : AnyShapeStyle(.tertiary))
                 }
             }
             .frame(width: fonts.scaled(18))
             preview
-                .frame(width: fonts.scaled(32), height: fonts.scaled(32))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(highlightedTitle)
-                    .lineLimit(2)
-                    .truncationMode(.tail)
-                HStack(spacing: 4) {
-                    if item.extraLineCount > 0 {
-                        Text("+\(item.extraLineCount) ligne\(item.extraLineCount > 1 ? "s" : "")")
-                    }
-                    if item.sourceApp != nil || appIcon != nil {
-                        HStack(spacing: 3) {
-                            if let appIcon {
-                                Image(nsImage: appIcon)
-                                    .resizable()
-                                    .frame(width: fonts.scaled(14), height: fonts.scaled(14))
-                                    .accessibilityHidden(true)
-                            }
-                            if let source = item.sourceApp { Text(source) }
-                        }
-                        Text("·")
-                    }
-                    Text(Self.timeLabel(item.date))
-                        .help(item.date.formatted(date: .complete, time: .standard))
-                }
-                .font(fonts.caption)
-                .foregroundStyle(isSelected ? .white.opacity(0.8) : .secondary)
-            }
+            Text(highlightedTitle)
+                .lineLimit(2)
+                .truncationMode(.tail)
             Spacer(minLength: 0)
-            if item.hasRichText {
-                Image(systemName: "textformat")
-                    .font(fonts.caption)
-                    .foregroundStyle(isSelected ? .white.opacity(0.8) : .secondary)
-                    .help("Texte avec mise en forme : ⇧↩ pour changer de mode de collage")
-                    .accessibilityLabel("Texte riche")
-            }
             if item.isPinned {
                 Image(systemName: "pin.fill")
                     .font(fonts.caption)
                     .foregroundStyle(isSelected ? Color.white : Color.orange)
                     .accessibilityLabel("Épinglé")
             }
+            HStack(spacing: 5) {
+                Text(Self.timeLabel(item.date))
+                if let appIcon {
+                    Image(nsImage: appIcon)
+                        .resizable()
+                        .frame(width: fonts.scaled(14), height: fonts.scaled(14))
+                }
+            }
+            .font(fonts.caption)
+            .foregroundStyle(isSelected ? .white.opacity(0.8) : .secondary)
+            .fixedSize()
+            // Read out in full with the row's details.
+            .accessibilityHidden(true)
         }
         .font(fonts.title)
         .padding(.horizontal, 8)
-        .padding(.vertical, 6)
+        .padding(.vertical, 7)
         .foregroundStyle(isSelected ? .white : .primary)
         .background(isSelected ? Color.accentColor : markNumber != nil ? Color.accentColor.opacity(0.15) : .clear,
                     in: RoundedRectangle(cornerRadius: 8))
+        .help(details)
         .accessibilityElement(children: .combine)
+        .accessibilityValue(details)
         .accessibilityAddTraits(isSelected || markNumber != nil ? .isSelected : [])
     }
 
-    /// Copy time: the hour today, then the day as well, briefer for recent days.
+    /// What the row leaves out to stay readable, shown as a tooltip.
+    private var details: String {
+        var parts: [String] = []
+        if let source = item.sourceApp { parts.append(source) }
+        parts.append(item.date.formatted(date: .complete, time: .shortened))
+        if item.extraLineCount > 0 {
+            parts.append("+\(item.extraLineCount) ligne\(item.extraLineCount > 1 ? "s" : "")")
+        }
+        if item.hasRichText { parts.append("avec mise en forme (⇧↩ pour changer de mode de collage)") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// Copy time, as short as possible: the hour today, then only the day.
     static func timeLabel(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
-        let time = date.formatted(date: .omitted, time: .shortened)
-        if calendar.isDateInToday(date) { return time }
-        if calendar.isDateInYesterday(date) { return "hier, \(time)" }
+        if calendar.isDate(date, inSameDayAs: now) { return date.formatted(date: .omitted, time: .shortened) }
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date),
                                            to: calendar.startOfDay(for: now)).day ?? 0
-        if (0..<7).contains(days) { return date.formatted(.dateTime.weekday(.abbreviated).hour().minute()) }
+        if days == 1 { return "hier" }
+        if (0..<7).contains(days) { return date.formatted(.dateTime.weekday(.abbreviated)) }
         if calendar.isDate(date, equalTo: now, toGranularity: .year) {
-            return date.formatted(.dateTime.day().month(.abbreviated).hour().minute())
+            return date.formatted(.dateTime.day().month(.abbreviated))
         }
-        return date.formatted(.dateTime.day().month(.abbreviated).year().hour().minute())
+        return date.formatted(.dateTime.day().month(.abbreviated).year())
     }
 
     /// The title, or for a search the line that matched, with matched characters highlighted.
@@ -283,6 +279,7 @@ private struct ClipRow: View {
         return (text, Set(positions.map { $0 - start + 1 }.filter { $0 > 0 }))
     }
 
+    /// Only for images and files: an icon repeated on every text would tell nothing.
     @ViewBuilder private var preview: some View {
         switch item.kind {
         case .image:
@@ -290,6 +287,7 @@ private struct ClipRow: View {
                 Image(nsImage: thumbnail)
                     .resizable()
                     .scaledToFill()
+                    .frame(width: fonts.scaled(48), height: fonts.scaled(32))
                     .clipShape(RoundedRectangle(cornerRadius: 4))
             } else {
                 Image(systemName: "photo")
@@ -299,12 +297,12 @@ private struct ClipRow: View {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: path))
                     .resizable()
                     .scaledToFit()
+                    .frame(width: fonts.scaled(20), height: fonts.scaled(20))
             } else {
                 Image(systemName: "doc")
             }
         case .text:
-            Image(systemName: "text.alignleft")
-                .foregroundStyle(isSelected ? .white : .secondary)
+            EmptyView()
         }
     }
 }

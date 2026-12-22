@@ -19,7 +19,7 @@ SwiftUI et AppKit, sans dépendance externe, sur le même modèle que WindowGrid
    - **⌘1…⌘9** collent directement l’un des neuf premiers éléments.
    - Le texte garde sa mise en forme (RTF, RTFD avec images, HTML) : **↩** colle avec les styles,
      **⇧↩** (ou ⇧⌘1…9, ou clic droit) colle en texte brut. L’option « Coller le texte avec sa mise en forme »
-     des préférences inverse les deux. Une icône « Aa » signale les éléments mis en forme ; une sélection
+     des préférences inverse les deux. L’info-bulle d’un élément signale sa mise en forme ; une sélection
      multiple combine aussi la mise en forme de ses textes.
    - **⌘P** épingle ou désépingle l’élément sélectionné (aussi par clic droit).
    - Sélection multiple : **⇥** sélectionne l’élément et descend (⇧⇥ monte), **⇧↑/⇧↓** étendent la
@@ -103,8 +103,8 @@ Le script quitte Ditto Mac s’il tourne, remplace l’app et l’outil, puis re
   (préférences > Apps ignorées ; par défaut Trousseau d’accès et Mots de passe). L’app est reconnue
   par son identifiant de bundle au moment où la copie est détectée.
 - Chaque élément retient l’app au premier plan lors de la copie (nom et identifiant de bundle, pour
-  son icône dans la liste) et l’heure : seule l’heure pour aujourd’hui, « hier, 14:32 », le jour de la
-  semaine puis la date au-delà ; la date complète en info-bulle. Recopier un contenu ou le recoller
+  son icône dans la liste) et l’heure : l’heure pour aujourd’hui, « hier », le jour de la semaine puis la
+  date au-delà. L’info-bulle donne le nom de l’app, la date complète, le nombre de lignes et la mise en forme. Recopier un contenu ou le recoller
   depuis l’historique met l’heure à jour. Les éléments enregistrés avant n’ont pas d’icône.
 - Un contenu identique déjà présent remonte en tête au lieu d’être dupliqué. Les images sont
   reconnues par leur empreinte SHA-256.
