@@ -35,6 +35,12 @@ Lancer les tests ferme l’instance de Ditto Mac en cours (même identifiant d�
 xcodebuild -project DittoMac.xcodeproj -scheme DittoMac -configuration Debug -destination 'platform=macOS' test -only-testing:DittoMacUITests
 ```
 
+## Vidéo de présentation
+
+`Scripts/make-video.sh` recrée `docs/demo.mp4` et son aperçu `docs/demo.png` (il faut `ffmpeg`). Le panneau filmé est
+la vraie vue de l’app, avec un historique d’exemple ; l’éditeur et le terminal autour sont dessinés par
+`Scripts/make-video.swift`, qui contient aussi le scénario. Le relancer quand l’interface change.
+
 ## Journaux
 
 Journal local (en Debug, les recherches tapées y apparaissent en clair ; en Release elles sont masquées) :

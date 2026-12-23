@@ -12,6 +12,8 @@ Gestionnaire de presse-papiers pour macOS 14 et versions suivantes, inspiré de 
 
 L’interface et la documentation sont en français.
 
+[![Voir la vidéo de présentation (70 s, sans son)](docs/demo.png)](docs/demo.mp4)
+
 ## Installer
 
 Il n’y a pas de version compilée à télécharger : il faut un Xcode récent, qui lise le format `project.xcproj` (testé avec Xcode 27.3).
