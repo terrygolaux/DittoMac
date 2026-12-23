@@ -100,7 +100,7 @@ struct ClipboardHistoryTests {
         var history = ClipboardHistory()
         history.add(.text("Réunion de lundi à 10 h"))
         history.add(.text("Liste de courses"))
-        history.add(.files(["/Users/terry/Documents/Facture.pdf"]))
+        history.add(.files(["/Users/alice/Documents/Facture.pdf"]))
         #expect(history.search("").count == 3)
         #expect(history.search("reunion LUNDI").isEmpty) // smart case
         #expect(history.search("reunion lundi").map(\.text) == ["Réunion de lundi à 10 h"])

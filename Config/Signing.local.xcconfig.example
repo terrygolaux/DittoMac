@@ -1,0 +1,3 @@
+// Copy to Signing.local.xcconfig, then replace the team identifier with yours.
+CODE_SIGN_IDENTITY = Apple Development
+DEVELOPMENT_TEAM = XXXXXXXXXX

@@ -1,8 +1,8 @@
 {
   "default-configuration": "Release",
   "configurations": [
-    "Debug",
-    "Release",
+    { "name": "Debug", "file": "Signing.xcconfig" },
+    { "name": "Release", "file": "Signing.xcconfig" },
   ],
   "localizations": {
     "development": "en",
@@ -25,6 +25,7 @@
         { "path": "<PRODUCTS>/DittoMacUITests.xctest", "id": "D1770C0000000000000000A1", "type": "wrapper.cfbundle", "index": false },
       ],
     },
+    { "path": "Config/Signing.xcconfig" },
   ],
   "targets": [
     {
@@ -39,10 +40,7 @@
       ],
       "build-settings": {
         "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
-        "CODE_SIGN_IDENTITY[sdk=macosx*]": "Apple Development",
-        "CODE_SIGN_STYLE": "Automatic",
         "CURRENT_PROJECT_VERSION": "1",
-        "DEVELOPMENT_TEAM": "TN353P29J7",
         "ENABLE_APP_SANDBOX": "NO",
         "ENABLE_PREVIEWS": "YES",
         "GENERATE_INFOPLIST_FILE": "YES",
@@ -75,10 +73,7 @@
         "frameworks",
       ],
       "build-settings": {
-        "CODE_SIGN_IDENTITY[sdk=macosx*]": "Apple Development",
-        "CODE_SIGN_STYLE": "Automatic",
         "CURRENT_PROJECT_VERSION": "1",
-        "DEVELOPMENT_TEAM": "TN353P29J7",
         "MACOSX_DEPLOYMENT_TARGET": "14.0",
         "MARKETING_VERSION": "1.0",
         "PRODUCT_BUNDLE_IDENTIFIER": "dev.terry.DittoMacCLI",
@@ -104,7 +99,6 @@
       ],
       "build-settings": {
         "BUNDLE_LOADER": "",
-        "CODE_SIGN_STYLE": "Automatic",
         "CURRENT_PROJECT_VERSION": "1",
         "GENERATE_INFOPLIST_FILE": "YES",
         "IPHONEOS_DEPLOYMENT_TARGET": "27.2",
@@ -134,9 +128,7 @@
         "resources",
       ],
       "build-settings": {
-        "CODE_SIGN_STYLE": "Automatic",
         "CURRENT_PROJECT_VERSION": "1",
-        "DEVELOPMENT_TEAM": "TN353P29J7",
         "GENERATE_INFOPLIST_FILE": "YES",
         "MACOSX_DEPLOYMENT_TARGET": "14.0",
         "MARKETING_VERSION": "1.0",
