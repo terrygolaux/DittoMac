@@ -12,7 +12,7 @@ Gestionnaire de presse-papiers pour macOS 14 et versions suivantes, inspiré de 
 
 L’interface et la documentation sont en français.
 
-[![Voir la vidéo de présentation (70 s, sans son)](docs/demo.png)](docs/demo.mp4)
+https://github.com/user-attachments/assets/db650623-e3f4-4e9e-a115-b7be128aefb7
 
 ## Installer
 

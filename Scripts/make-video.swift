@@ -7,7 +7,6 @@ import SwiftUI
 
 private let videoSize = CGSize(width: 1920, height: 1080)
 private let framesPerSecond = 30
-private let posterTime = 14.2
 
 // MARK: Stage
 
@@ -211,24 +210,6 @@ private struct StageView: View {
         .foregroundStyle(.white)
         .frame(width: 1760, height: 130)
         .offset(x: 80, y: 922)
-    }
-}
-
-/// A frame with a play button: GitHub shows no player for a video of the repository, only a link.
-private struct PosterView: View {
-    let frame: CGImage
-
-    var body: some View {
-        Image(decorative: frame, scale: 1).resizable()
-            .overlay(Color.black.opacity(0.25))
-            .overlay {
-                Image(systemName: "play.fill").font(.system(size: 90)).foregroundStyle(.white).offset(x: 8)
-                    .frame(width: 220, height: 220)
-                    .background(Color(red: 0.2, green: 0.35, blue: 0.95), in: Circle())
-                    .compositingGroup()
-                    .shadow(color: .black.opacity(0.5), radius: 24, y: 8)
-            }
-            .frame(width: 1280, height: 720)
     }
 }
 
@@ -534,11 +515,6 @@ struct MakeVideo {
                 guard let image = renderer.cgImage else { fatalError("Frame \(frame) not rendered") }
                 context.draw(image, in: CGRect(origin: .zero, size: videoSize))
                 try pipe.fileHandleForWriting.write(contentsOf: Data(bytes: context.data!, count: width * height * 4))
-                if frame == Int(posterTime * Double(framesPerSecond)) {
-                    let poster = ImageRenderer(content: PosterView(frame: context.makeImage()!)).cgImage!
-                    let png = NSBitmapImageRep(cgImage: poster).representation(using: .png, properties: [:])!
-                    try png.write(to: URL(filePath: "docs/demo.png"))
-                }
             }
         }
         try pipe.fileHandleForWriting.close()

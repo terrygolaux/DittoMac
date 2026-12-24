@@ -1,5 +1,5 @@
 #!/bin/sh
-# Renders the presentation video and its poster: docs/demo.mp4 and docs/demo.png. Needs ffmpeg.
+# Renders the presentation video, docs/demo.mp4. Needs ffmpeg.
 # The panel shown is the app's own view, compiled from DittoMac/ and filled with sample entries.
 set -eu
 
