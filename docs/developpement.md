@@ -37,9 +37,12 @@ xcodebuild -project DittoMac.xcodeproj -scheme DittoMac -configuration Debug -de
 
 ## Vidéo de présentation
 
-`Scripts/make-video.sh` recrée `docs/demo.mp4` et son aperçu `docs/demo.png` (il faut `ffmpeg`). Le panneau filmé est
+`Scripts/make-video.sh` recrée `docs/demo.mp4` (il faut `ffmpeg`). Le panneau filmé est
 la vraie vue de l’app, avec un historique d’exemple ; l’éditeur et le terminal autour sont dessinés par
 `Scripts/make-video.swift`, qui contient aussi le scénario. Le relancer quand l’interface change.
+
+GitHub ne lit pas une vidéo du dépôt dans le README : après l’avoir recréée, glisser `docs/demo.mp4` dans
+l’éditeur du README sur github.com et remplacer l’ancien lien `user-attachments` par le nouveau.
 
 ## Journaux
 
